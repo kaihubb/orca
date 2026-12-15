@@ -1,16 +1,18 @@
+import { isWithinTerminalViewportLimits } from '../../../../../shared/terminal/viewport/terminal-viewport'
 import { getFitOverrideForPty } from '@/lib/pane-manager/terminal-fit/mobile-fit-overrides'
 import { readProposedPaneFitDimensions } from '@/lib/pane-manager/terminal-fit/pane-fit'
 import { onPaneFitSucceeded } from '@/lib/pane-manager/terminal-fit/pane-fit-webgl-attach-signal'
 import {
   isPaneAwaitingWebglAddon,
-  isPanePendingWebglRefit
+  isPanePendingWebglRefit,
+  subscribePaneWebglReadiness
 } from '@/lib/pane-manager/terminal-rendering/pane-webgl-renderer'
+import { markPaneNeedsPostWebglRecovery } from '@/lib/pane-manager/terminal-rendering/pane-webgl-sync-deferral'
 import {
   isTerminalWebglAddonLoadExhausted,
   primeTerminalWebglAddon,
   subscribeTerminalWebglAddonSettled
 } from '@/lib/pane-manager/terminal-rendering/terminal-webgl-addon-loader'
-import { resolvePositiveTerminalDimensions } from '../snapshots/terminal-snapshot-replay-paint'
 import type { ConnectPanePtySession } from './connect-pane-pty-session'
 import type { ReattachPayloadContext } from './reattach/reattach-payload-context'
 
@@ -21,6 +23,16 @@ const activePostWebglRecoveryCleanup = new WeakMap<
   ConnectPanePtySession['pane']['terminal'],
   () => void
 >()
+
+/** Shared monotonic sequence for screen replacements so newer same-PTY replays supersede waiting attaches. */
+export function bumpScreenReplacementSeq(
+  session: Pick<ConnectPanePtySession, 'screenReplacementSeq'>
+): number {
+  const next =
+    (typeof session.screenReplacementSeq === 'number' ? session.screenReplacementSeq : 0) + 1
+  session.screenReplacementSeq = next
+  return next
+}
 
 function shouldAwaitPaneWebglBeforeMeasure(session: ConnectPanePtySession): boolean {
   return (
@@ -39,6 +51,9 @@ function awaitPaneWebglSettled(session: ConnectPanePtySession): Promise<void> {
       session.transportConnectInFlightSince = Date.now()
     }
     let settled = false
+    let unsubscribeReadiness: (() => void) | null = null
+    let unsubscribeLoader: (() => void) | null = null
+    let timer: ReturnType<typeof setTimeout> | null = null
     const release = (timedOut = false): void => {
       if (settled) {
         return
@@ -47,8 +62,14 @@ function awaitPaneWebglSettled(session: ConnectPanePtySession): Promise<void> {
       if (timedOut) {
         timedOutWebglWaitSessions.add(session)
       }
-      clearTimeout(timer)
-      unsubscribe()
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      unsubscribeReadiness?.()
+      unsubscribeReadiness = null
+      unsubscribeLoader?.()
+      unsubscribeLoader = null
       if (ownedConnectGrace) {
         session.transportConnectInFlightSince = null
       }
@@ -59,20 +80,32 @@ function awaitPaneWebglSettled(session: ConnectPanePtySession): Promise<void> {
       resolve()
     }
     const onDispose = (): void => release(false)
-    const unsubscribe = subscribeTerminalWebglAddonSettled(() => release(false))
-    const timer = setTimeout(() => release(true), WEBGL_SETTLE_WAIT_MS)
+    // Subscribe to per-pane readiness too so DEC-deferred panes wake immediately once attached even after the loader settled.
+    unsubscribeReadiness = subscribePaneWebglReadiness(session.pane, () => release(false))
+    unsubscribeLoader = subscribeTerminalWebglAddonSettled(() => {
+      if (!isPaneAwaitingWebglAddon(session.pane)) {
+        release(false)
+      }
+    })
+    timer = setTimeout(() => release(true), WEBGL_SETTLE_WAIT_MS)
     session.waitTeardowns.push(onDispose)
+    if (!isPaneAwaitingWebglAddon(session.pane)) {
+      release(false)
+      return
+    }
     void primeTerminalWebglAddon()
   })
 }
 
-/** Retains a post-WebGL fit recovery check (skipped alt-frame or timed-out unsized replay) until the final post-WebGL fit lands. */
+/** Retains a post-WebGL / first-measurable fit recovery check until the final fit lands. */
 export function watchPostWebglFitRecovery(
   session: Pick<ConnectPanePtySession, 'pane' | 'waitTeardowns'>,
   options: {
     isStillCurrent: () => boolean
-    shouldRecover: (cols: number) => boolean
+    shouldRecover: (dims: { cols: number; rows: number }) => boolean
     recover: () => void
+    /** True when the pane was hidden/unmeasurable and must wait for an actual fit before evaluating. */
+    requireFit?: boolean
   }
 ): () => void {
   const terminal = session.pane.terminal
@@ -80,16 +113,20 @@ export function watchPostWebglFitRecovery(
   let cleanedUp = false
   let unsubscribeFit: (() => void) | null = null
   let unsubscribeSettled: (() => void) | null = null
+  let unsubscribeReadiness: (() => void) | null = null
 
   const cleanup = (): void => {
     if (cleanedUp) {
       return
     }
     cleanedUp = true
+    markPaneNeedsPostWebglRecovery(terminal, false)
     unsubscribeFit?.()
     unsubscribeFit = null
     unsubscribeSettled?.()
     unsubscribeSettled = null
+    unsubscribeReadiness?.()
+    unsubscribeReadiness = null
     if (activePostWebglRecoveryCleanup.get(terminal) === cleanup) {
       activePostWebglRecoveryCleanup.delete(terminal)
     }
@@ -99,7 +136,7 @@ export function watchPostWebglFitRecovery(
     }
   }
 
-  const evaluateIfFinal = (): void => {
+  const evaluateIfFinal = (fromFit: boolean): void => {
     if (cleanedUp) {
       return
     }
@@ -107,24 +144,32 @@ export function watchPostWebglFitRecovery(
       cleanup()
       return
     }
+    if (options.requireFit && !fromFit) {
+      return
+    }
     if (isPaneAwaitingWebglAddon(session.pane) || isPanePendingWebglRefit(session.pane)) {
       return
     }
     cleanup()
-    if (options.shouldRecover(session.pane.terminal.cols)) {
+    if (options.shouldRecover({ cols: terminal.cols, rows: terminal.rows })) {
       options.recover()
     }
   }
 
+  markPaneNeedsPostWebglRecovery(terminal, true)
   activePostWebglRecoveryCleanup.set(terminal, cleanup)
   session.waitTeardowns?.push(cleanup)
   unsubscribeFit = onPaneFitSucceeded((fittedPane) => {
-    if (fittedPane === session.pane) {
-      evaluateIfFinal()
+    // Compare by terminal identity: onPaneCreated wraps ManagedPaneInternal in a distinct public facade.
+    if (fittedPane.terminal === terminal) {
+      evaluateIfFinal(true)
     }
   })
   unsubscribeSettled = subscribeTerminalWebglAddonSettled(() => {
-    evaluateIfFinal()
+    evaluateIfFinal(false)
+  })
+  unsubscribeReadiness = subscribePaneWebglReadiness(session.pane, () => {
+    evaluateIfFinal(false)
   })
   return cleanup
 }
@@ -140,13 +185,16 @@ export function runStructuralReattachAfterWebgl(
   apply: () => Promise<void>,
   afterRestore: () => Promise<void>
 ): Promise<void> {
-  const replayCaptureDimensions = resolvePositiveTerminalDimensions(
+  const screenSeq = bumpScreenReplacementSeq(session)
+  const isCurrentScreenPayload = (): boolean =>
+    payload.isCurrentReattachPayload() && session.screenReplacementSeq === screenSeq
+  const hasBoundedReplayCapture = isWithinTerminalViewportLimits(
     payload.connectResult?.replayCols ?? payload.connectResult?.snapshotCols,
     payload.connectResult?.replayRows ?? payload.connectResult?.snapshotRows
   )
   const unsizedReplay = Boolean(
     payload.connectResult?.replay &&
-    !replayCaptureDimensions &&
+    !hasBoundedReplayCapture &&
     !payload.connectResult.snapshot &&
     !payload.prefetchedParkModelSnapshot &&
     !payload.connectResult.coldRestore
@@ -162,10 +210,10 @@ export function runStructuralReattachAfterWebgl(
   const runReplay = (): Promise<void> =>
     session.structuralReplayCoordinator.run(
       async () => {
-        if (!payload.isCurrentReattachPayload()) {
+        if (!isCurrentScreenPayload()) {
           return
         }
-        let replayedProvisionalCols: number | null = null
+        let provisionalGrid: { cols: number; rows: number; unmeasurable: boolean } | null = null
         if (unsizedReplay) {
           const override = resolveOwnerOverride()
           const proposed = override ?? readProposedPaneFitDimensions(session.pane)
@@ -185,34 +233,45 @@ export function runStructuralReattachAfterWebgl(
           }
           if (
             !override &&
-            (isPaneAwaitingWebglAddon(session.pane) || isPanePendingWebglRefit(session.pane))
+            (proposed === null ||
+              isPaneAwaitingWebglAddon(session.pane) ||
+              isPanePendingWebglRefit(session.pane))
           ) {
-            replayedProvisionalCols = session.pane.terminal.cols
+            provisionalGrid = {
+              cols: session.pane.terminal.cols,
+              rows: session.pane.terminal.rows,
+              unmeasurable: proposed === null
+            }
           }
         }
         await apply()
-        if (replayedProvisionalCols !== null && payload.isCurrentReattachPayload()) {
-          const provisionalCols = replayedProvisionalCols
+        if (provisionalGrid !== null && isCurrentScreenPayload()) {
+          const { cols: provisionalCols, rows: provisionalRows, unmeasurable } = provisionalGrid
           const reattachGeneration = payload.reattachGeneration
           watchPostWebglFitRecovery(session, {
+            requireFit: unmeasurable,
             isStillCurrent: () =>
-              payload.isCurrentReattachPayload() &&
+              isCurrentScreenPayload() &&
               (reattachGeneration === undefined ||
                 session.authoritativeReattachGeneration === reattachGeneration),
-            shouldRecover: (cols) => cols !== provisionalCols,
+            shouldRecover: ({ cols, rows }) => cols !== provisionalCols || rows !== provisionalRows,
             recover: () => {
+              // Legacy relay transports have no main model snapshot even though they define serializeBuffer; ask the bridge for an ordered reread first.
+              if (session.transport?.requestOrderedReplay?.()) {
+                return
+              }
               session.markHiddenOutputRestoreNeeded?.()
             }
           })
         }
       },
-      { shouldRestore: payload.isCurrentReattachPayload, afterRestore }
+      { shouldRestore: isCurrentScreenPayload, afterRestore }
     )
 
   // Wait for WebGL before locking the replay coordinator so a stalled import never blocks presentation/scroll rebuilds.
   if (unsizedReplay && !resolveOwnerOverride() && shouldAwaitPaneWebglBeforeMeasure(session)) {
     return awaitPaneWebglSettled(session).then(() => {
-      if (!payload.isCurrentReattachPayload()) {
+      if (!isCurrentScreenPayload()) {
         return
       }
       return runReplay()

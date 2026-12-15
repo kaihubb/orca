@@ -4,7 +4,8 @@ import { toAppSshPtyId } from '../../../../shared/remote-runtime/ssh/ssh-pty-id'
 
 import type {
   LegacyRelayBridgeAttachResult,
-  LegacyRelayBridgedPane
+  LegacyRelayBridgedPane,
+  LegacyRelayReplaySnapshot
 } from '../../../../shared/remote-runtime/relay/legacy-relay-bridge-contract'
 import type { LegacyRelayClient, LegacyRelayOwnerClaim } from './legacy-relay-client'
 import type { LegacyRelayEndpoint } from '../endpoints/legacy-relay-endpoints'
@@ -71,7 +72,7 @@ export class LegacyRelayTargetBridge {
 
   async attach(
     ptyId: string,
-    atSnapshot?: (replay: string) => void
+    atSnapshot?: (snapshot: LegacyRelayReplaySnapshot) => void
   ): Promise<LegacyRelayBridgeAttachResult> {
     await (this.looked ? this.refreshing : this.refresh())
     let pane = this.panes.get(ptyId)
@@ -99,14 +100,13 @@ export class LegacyRelayTargetBridge {
     this.attached.set(ptyId, (this.attached.get(ptyId) ?? new Set()).add(acquisitionId))
     try {
       const { replay, cols, rows } = await client.attach(pane.relayPtyId, atSnapshot)
-      const resolvedCols = cols ?? pane.listed?.cols
-      const resolvedRows = rows ?? pane.listed?.rows
       this.attachFailing = false
+      // Only forward geometry captured by this exact attach response; never inherit stale listing sizes.
       return {
         status: 'attached',
         replay,
         acquisitionId,
-        ...(resolvedCols && resolvedRows ? { cols: resolvedCols, rows: resolvedRows } : {})
+        ...(cols && rows ? { cols, rows } : {})
       }
     } catch (error) {
       this.detach(ptyId, acquisitionId)

@@ -25,7 +25,6 @@ import {
   type FloatingTerminalTriggerPositionSource
 } from './floating-terminal-trigger-position'
 import { useFloatingTerminalTriggerKeepClearRects } from './floating-terminal-trigger-keep-clear'
-import { primeTerminalWebglIfEnabled } from '@/app-shell/startup/prime-terminal-webgl-for-mount'
 import { useTranslate } from '@/i18n/use-translate'
 
 const FLOATING_TERMINAL_TRIGGER_DRAG_THRESHOLD = 4
@@ -235,8 +234,6 @@ export function FloatingTerminalToggleButton({
                     )
             }
             aria-pressed={open}
-            onPointerEnter={primeTerminalWebglIfEnabled}
-            onFocus={primeTerminalWebglIfEnabled}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerEnd}

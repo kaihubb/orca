@@ -3,6 +3,11 @@ import { z } from 'zod'
 import type { MultiplexerTransport } from '../../protocol/ssh-multiplexer-transport-writer'
 import { SshChannelMultiplexer } from '../../protocol/ssh-channel-multiplexer'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
+import {
+  TERMINAL_VIEWPORT_MAX_COLS,
+  TERMINAL_VIEWPORT_MAX_ROWS
+} from '../../../../shared/terminal/viewport/terminal-viewport'
+import type { LegacyRelayReplaySnapshot } from '../../../../shared/remote-runtime/relay/legacy-relay-bridge-contract'
 
 const PROTOCOL_VERSION = 1
 const OPEN_CLIENT_TIMEOUT_MS = 10_000
@@ -58,8 +63,6 @@ export type LegacyRelayPty = {
   /** The relay's own claims about the process; the bridge checks them against desktop records. */
   incarnationId?: string
   terminalHandle?: string
-  cols?: number
-  rows?: number
 }
 
 type DataListener = (relayPtyId: string, data: string) => void
@@ -79,7 +82,10 @@ const OwnerGrantSchema = lazyZodSchema(() =>
   })
 )
 
-const positiveGridDim = () => z.number().int().positive().max(10_000).optional().catch(undefined)
+const safeColsSchema = () =>
+  z.number().int().positive().max(TERMINAL_VIEWPORT_MAX_COLS).optional().catch(undefined)
+const safeRowsSchema = () =>
+  z.number().int().positive().max(TERMINAL_VIEWPORT_MAX_ROWS).optional().catch(undefined)
 
 const PtyRowSchema = lazyZodSchema(() =>
   z.object({
@@ -88,9 +94,7 @@ const PtyRowSchema = lazyZodSchema(() =>
     title: z.string().optional().catch(undefined),
     worktreeId: z.string().optional().catch(undefined),
     incarnationId: z.string().min(1).max(512).optional().catch(undefined),
-    terminalHandle: z.string().min(1).max(512).optional().catch(undefined),
-    cols: positiveGridDim(),
-    rows: positiveGridDim()
+    terminalHandle: z.string().min(1).max(512).optional().catch(undefined)
   })
 )
 
@@ -98,15 +102,16 @@ const AttachResultSchema = lazyZodSchema(() =>
   z
     .object({
       replay: z.string().optional().catch(undefined),
-      cols: positiveGridDim(),
-      rows: positiveGridDim()
+      cols: safeColsSchema(),
+      rows: safeRowsSchema()
     })
     .nullable()
 )
 
-function parseAttachPayload(result: unknown): { replay: string; cols?: number; rows?: number } {
+function parseAttachPayload(result: unknown): LegacyRelayReplaySnapshot {
   const parsed = AttachResultSchema.safeParse(result)
   const data = parsed.success ? parsed.data : null
+  // Drop geometry unless both dimensions came from this exact capture within safe viewport limits.
   return {
     replay: data?.replay ?? '',
     ...(data?.cols && data?.rows ? { cols: data.cols, rows: data.rows } : {})
@@ -130,7 +135,7 @@ function parsePtyList(value: unknown): LegacyRelayPty[] {
     if (!parsed.success) {
       return []
     }
-    const { id, cwd, title, worktreeId, incarnationId, terminalHandle, cols, rows } = parsed.data
+    const { id, cwd, title, worktreeId, incarnationId, terminalHandle } = parsed.data
     return [
       {
         relayPtyId: id,
@@ -138,8 +143,7 @@ function parsePtyList(value: unknown): LegacyRelayPty[] {
         ...(title === undefined ? {} : { title }),
         ...(worktreeId === undefined ? {} : { worktreeId }),
         ...(incarnationId === undefined ? {} : { incarnationId }),
-        ...(terminalHandle === undefined ? {} : { terminalHandle }),
-        ...(cols !== undefined && rows !== undefined ? { cols, rows } : {})
+        ...(terminalHandle === undefined ? {} : { terminalHandle })
       }
     ]
   })
@@ -204,15 +208,15 @@ export class LegacyRelayClient {
   /** atSnapshot runs in stream order: earlier output is in the returned screen, later output is not. */
   async attach(
     relayPtyId: string,
-    atSnapshot?: (replay: string) => void
-  ): Promise<{ replay: string; cols?: number; rows?: number }> {
+    atSnapshot?: (snapshot: LegacyRelayReplaySnapshot) => void
+  ): Promise<LegacyRelayReplaySnapshot> {
     const result = await this.mux.request(
       'pty.attach',
       { id: relayPtyId, suppressReplayNotification: true, requireReplay: true },
       {
         timeoutMs: REQUEST_TIMEOUT_MS,
         ...(atSnapshot
-          ? { beforeResolve: (value: unknown) => atSnapshot(parseAttachPayload(value).replay) }
+          ? { beforeResolve: (value: unknown) => atSnapshot(parseAttachPayload(value)) }
           : {})
       }
     )

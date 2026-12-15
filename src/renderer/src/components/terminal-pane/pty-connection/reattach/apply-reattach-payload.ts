@@ -1,3 +1,4 @@
+import { isWithinTerminalViewportLimits } from '../../../../../../shared/terminal/viewport/terminal-viewport'
 import {
   applyTerminalLaunchResult,
   captureTerminalLaunchContext
@@ -192,12 +193,14 @@ export function createReattachPayloadHandlers(
           ackPaintedColdRestore(session, ctx.ptyId)
         }
       } else if (ctx.connectResult?.replay) {
-        const replayDimensions = resolvePositiveTerminalDimensions(
-          ctx.connectResult.replayCols ?? ctx.connectResult.snapshotCols,
-          ctx.connectResult.replayRows ?? ctx.connectResult.snapshotRows
-        )
-        if (replayDimensions) {
-          resizeTerminalForStructuralReplay(session, replayDimensions.cols, replayDimensions.rows)
+        const replayCols = ctx.connectResult.replayCols ?? ctx.connectResult.snapshotCols
+        const replayRows = ctx.connectResult.replayRows ?? ctx.connectResult.snapshotRows
+        if (
+          typeof replayCols === 'number' &&
+          typeof replayRows === 'number' &&
+          isWithinTerminalViewportLimits(replayCols, replayRows)
+        ) {
+          resizeTerminalForStructuralReplay(session, replayCols, replayRows)
         }
         session.rememberReattachPayloadAgentSignal(ctx.connectResult.replay, {
           fullScreenReplay: true

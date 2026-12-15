@@ -134,14 +134,16 @@ export abstract class AgentBrowserBridgeTabs extends AgentBrowserBridgeState {
     return this.browserManager.getBrowserPageNavigationState(browserPageId)
   }
   /** A server page's sound and agent flags, which its session row carries only when set. */
-  getPageRowFields(browserPageId: string): {
-    audible?: true
-    audioMuted?: true
-    agentDriving?: true
-  } {
+  getPageRowFields(browserPageId: string) {
+    const activityId = this.isAgentUsingPage(browserPageId)
+      ? this.browserManager.getAgentActivityIdForPage?.(browserPageId)
+      : null
     return {
       ...this.browserManager.getBrowserPageAudioRowFields(browserPageId),
-      ...(this.isAgentUsingPage(browserPageId) && { agentDriving: true as const })
+      ...(activityId !== null && {
+        agentDriving: true as const,
+        ...(activityId ? { agentDrivingActivityId: activityId } : {})
+      })
     }
   }
   onTabChanged(webContentsId: number, worktreeId?: string): void {

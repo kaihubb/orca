@@ -226,6 +226,7 @@ export type MirroredBrowserTab = {
   audible: boolean
   audioMuted: boolean
   agentDriving: boolean
+  agentDrivingActivityId?: string
   remotePageId: string
   browserProfileId?: string
   placement?: RuntimeBrowserPlacement

@@ -70,12 +70,6 @@ export function registerLegacyRelayBridgeIpc(args: {
     const result = await attachLegacyRelayPane(args.data.ptyId, args.data.replayInStream === true)
     if (result.status === 'attached') {
       reattachRepaint.afterReattach(args.data.ptyId)
-      if (!result.cols || !result.rows) {
-        const knownSize = reattachRepaint.sizeFor(args.data.ptyId)
-        if (knownSize) {
-          return { ...result, cols: knownSize.cols, rows: knownSize.rows }
-        }
-      }
     } else if (result.status === 'exited') {
       reattachRepaint.forget(args.data.ptyId)
     }

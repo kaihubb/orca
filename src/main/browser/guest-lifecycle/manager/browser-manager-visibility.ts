@@ -272,22 +272,21 @@ export abstract class BrowserManagerVisibility extends BrowserManagerState {
   }
 
   /** The page shows "An agent is using this page": a command is queued or one settled within the idle window. */
-  isAgentUsingPage(browserPageId: string): boolean {
-    return this.agentActivity.isActive(browserPageId)
-  }
+  readonly isAgentUsingPage = (browserPageId: string): boolean =>
+    this.agentActivity.isActive(browserPageId)
 
-  /** A stream viewer draws the agent's pointer on the page until the returned stop runs. */
-  watchAgentCursor(
+  readonly getAgentActivityIdForPage = (browserPageId: string): string | undefined =>
+    this.agentActivity.activityIdForPage(browserPageId)
+
+  readonly watchAgentCursor = (
     browserPageId: string,
     listener: Parameters<BrowserAgentActivity['watchCursor']>[1]
-  ): () => void {
-    return this.agentActivity.watchCursor(browserPageId, listener)
-  }
+  ): (() => void) => this.agentActivity.watchCursor(browserPageId, listener)
 
-  // Show the agent's pointer landing before the input it precedes reaches the page.
-  showAgentPointer(guest: Electron.WebContents, input: AgentPointerInput): Promise<void> {
-    return this.agentActivity.showPointer(guest, input)
-  }
+  readonly showAgentPointer = (
+    guest: Electron.WebContents,
+    input: AgentPointerInput
+  ): Promise<void> => this.agentActivity.showPointer(guest, input)
 
   // Non-capture commands only need the guest itself unthrottled; host paint stays parked.
   holdGuestActive(guestWebContentsId: number): () => void {

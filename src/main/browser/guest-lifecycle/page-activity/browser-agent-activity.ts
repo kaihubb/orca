@@ -1,9 +1,10 @@
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import { isResourceWindowVisible } from '../../../window/visibility/resource-view-admission'
 import {
+  createPageActivity,
   isFiniteNumber,
   resolveAgentPointerViewport,
-  type CachedPageViewport
+  type PageActivity
 } from './agent-page-viewport'
 import { isAgentRpcCaller } from '../../../runtime/rpc/callers/rpc-caller-identity'
 import {
@@ -18,10 +19,7 @@ import {
   getActiveRpcAgentSessionId,
   getActiveRpcCaller
 } from '../../../runtime/rpc/callers/active-call'
-import {
-  remoteCliBrowserScopeController,
-  type RemoteCliBrowserController
-} from '../../../runtime/desktop-browser-bridge/remote-cli-browser-scope'
+import { remoteCliBrowserScopeController } from '../../../runtime/desktop-browser-bridge/remote-cli-browser-scope'
 import { AGENT_PAGE_ACTIVITY_IDLE_MS } from '../../agent-browser/session-routing/person-pick-hold'
 
 const CURSOR_ARRIVAL_TIMEOUT_MS = 1500
@@ -32,22 +30,6 @@ export type AgentPointerInput = {
   x?: unknown
   y?: unknown
   buttons?: unknown
-}
-
-type PageActivity = {
-  /** Agent commands queued or running; the tab stays marked while any remain. */
-  commands: number
-  /** An agent command is running now; only its pointer input shows the cursor. */
-  executing: boolean
-  /** Bumped on each command execution; fences async viewport reads against later commands. */
-  generation: number
-  /** Viewport from the preceding move in the same command generation, reused for fire-and-forget presses. */
-  lastViewport: CachedPageViewport | null
-  idleTimer: ReturnType<typeof setTimeout> | null
-  /** The SSH host whose command marked the page last, if it came through the desktop bridge. */
-  controller: RemoteCliBrowserController | null
-  /** The chat whose agent marked the page last, when its CLI named one. */
-  agentSessionId: string | undefined
 }
 
 /** One page-targeted command, held from when it is queued until it settles. */
@@ -79,19 +61,6 @@ const NOT_AN_AGENT: AgentCommandLease = {
   end: () => {}
 }
 
-const createPageActivity = (
-  controller: RemoteCliBrowserController | null = null,
-  agentSessionId: string | undefined = undefined
-): PageActivity => ({
-  commands: 0,
-  executing: false,
-  generation: 0,
-  lastViewport: null,
-  idleTimer: null,
-  controller,
-  agentSessionId
-})
-
 /** Which pages an agent drives, and the show-before-act handshake for its pointer. */
 export class BrowserAgentActivity {
   private readonly pages = new Map<string, PageActivity>()
@@ -102,9 +71,15 @@ export class BrowserAgentActivity {
     Set<(point: BrowserAgentPointerPoint) => void>
   >()
   private sequence = 0
+  private activitySeq = 0
+  private readonly instanceToken = Math.random().toString(36).slice(2, 10)
   private listening = false
 
   constructor(private readonly deps: BrowserAgentActivityDeps) {}
+
+  private nextActivityId(): string {
+    return `${this.instanceToken}:${++this.activitySeq}`
+  }
 
   /** Marks the page as agent-driven for one command; people's relayed input never counts. */
   beginCommand(browserPageId: string): AgentCommandLease {
@@ -113,7 +88,7 @@ export class BrowserAgentActivity {
     }
     let page = this.pages.get(browserPageId)
     if (!page) {
-      page = createPageActivity()
+      page = createPageActivity(this.nextActivityId())
       this.pages.set(browserPageId, page)
       this.deps.onPageActiveChanged?.(browserPageId)
     }
@@ -164,7 +139,8 @@ export class BrowserAgentActivity {
     if (!from || (existing && existing.commands > 0)) {
       return
     }
-    const page = existing ?? createPageActivity(from.controller, from.agentSessionId)
+    const page =
+      existing ?? createPageActivity(this.nextActivityId(), from.controller, from.agentSessionId)
     this.restartIdleWindow(toPageId, page)
     if (!existing) {
       this.pages.set(toPageId, page)
@@ -196,6 +172,10 @@ export class BrowserAgentActivity {
 
   isActive(browserPageId: string): boolean {
     return this.pages.has(browserPageId)
+  }
+
+  activityIdForPage(browserPageId: string): string | undefined {
+    return this.pages.get(browserPageId)?.activityId
   }
 
   activePageIds(): IterableIterator<string> {
@@ -270,7 +250,8 @@ export class BrowserAgentActivity {
       y,
       viewportWidth: viewport.width,
       viewportHeight: viewport.height,
-      press
+      press,
+      activityId: page.activityId
     }
     if (!renderer) {
       // A stream viewer is a network hop away, so the agent never waits for it to draw.
@@ -329,7 +310,7 @@ export class BrowserAgentActivity {
   private publish(
     browserPageId: string,
     active: boolean,
-    { controller, agentSessionId }: Partial<PageActivity> = {}
+    { controller, agentSessionId, activityId }: Partial<PageActivity> = {}
   ): void {
     const renderer = this.deps.rendererForPage(browserPageId)
     if (renderer && !renderer.isDestroyed()) {
@@ -338,7 +319,8 @@ export class BrowserAgentActivity {
         worktreeId: this.deps.worktreeForPage(browserPageId),
         active,
         ...(controller ? { controllerHostLabel: controller.hostLabel } : {}),
-        ...(agentSessionId ? { agentSessionId } : {})
+        ...(agentSessionId ? { agentSessionId } : {}),
+        ...(active && activityId ? { activityId } : {})
       }
       renderer.send(BROWSER_AGENT_ACTIVITY_CHANNEL, event)
     }

@@ -65,7 +65,7 @@ function createDeferredReattachContinuation(
           gridPush.shouldContinue() &&
           (reattachGeneration === undefined ||
             session.authoritativeReattachGeneration === reattachGeneration),
-        shouldRecover: (cols) => cols === skippedAltFrameCaptureCols,
+        shouldRecover: ({ cols }) => cols === skippedAltFrameCaptureCols,
         recover: () => session.markHiddenOutputRestoreNeeded()
       })
     }
@@ -109,7 +109,10 @@ export async function fitReattachedPaneToGrid(
   if (!reattachPtyId) {
     return
   }
-  if (getFitOverrideForPty(reattachPtyId)) {
+  const fitOverride = getFitOverrideForPty(reattachPtyId)
+  if (fitOverride) {
+    // Capture-size replay may have resized xterm locally; restore the owner grid locally without forwarding PTY resize.
+    resizeTerminalForStructuralReplay(session, fitOverride.cols, fitOverride.rows)
     if (ctx.isCurrentReattachPayload() && !isRemoteRuntimePtyId(reattachPtyId)) {
       window.api.pty.signal(reattachPtyId, 'SIGWINCH')
     }

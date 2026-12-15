@@ -1,8 +1,42 @@
 import type { WebContents } from 'electron'
 import { sendGuestCdpCommand } from '../../cdp/debugger/guest-cdp-command'
+import type { RemoteCliBrowserController } from '../../../runtime/desktop-browser-bridge/remote-cli-browser-scope'
 
 export type PageViewportSize = { width: number; height: number }
 export type CachedPageViewport = PageViewportSize & { generation: number }
+
+export type PageActivity = {
+  /** Agent commands queued or running; the tab stays marked while any remain. */
+  commands: number
+  /** An agent command is running now; only its pointer input shows the cursor. */
+  executing: boolean
+  /** Host-scoped identifier unique to this active window on the page. */
+  activityId: string
+  /** Bumped on each command execution; fences async viewport reads against later commands. */
+  generation: number
+  /** Viewport from the preceding move in the same command generation, reused for fire-and-forget presses. */
+  lastViewport: CachedPageViewport | null
+  idleTimer: ReturnType<typeof setTimeout> | null
+  /** The SSH host whose command marked the page last, if it came through the desktop bridge. */
+  controller: RemoteCliBrowserController | null
+  /** The chat whose agent marked the page last, when its CLI named one. */
+  agentSessionId: string | undefined
+}
+
+export const createPageActivity = (
+  activityId: string,
+  controller: RemoteCliBrowserController | null = null,
+  agentSessionId: string | undefined = undefined
+): PageActivity => ({
+  commands: 0,
+  executing: false,
+  activityId,
+  generation: 0,
+  lastViewport: null,
+  idleTimer: null,
+  controller,
+  agentSessionId
+})
 
 export function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)

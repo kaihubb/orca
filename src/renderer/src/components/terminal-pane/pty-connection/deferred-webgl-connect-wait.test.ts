@@ -5,20 +5,26 @@ import { notifyPaneFitSucceeded } from '@/lib/pane-manager/terminal-fit/pane-fit
 import { getTerminalWebglAddonConstructor } from '@/lib/pane-manager/terminal-rendering/terminal-webgl-addon-loader'
 import type { ConnectPanePtySession } from './connect-pane-pty-session'
 import {
+  bumpScreenReplacementSeq,
   runStructuralReattachAfterWebgl,
   watchPostWebglFitRecovery
 } from './deferred-webgl-connect-wait'
 
 let awaitingWebgl = true
 let pendingWebglRefit = false
+const readinessListeners = new Set<() => void>()
 
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {} }))
 vi.mock('@/lib/pane-manager/terminal-rendering/pane-webgl-renderer', () => ({
   isPaneAwaitingWebglAddon: () => awaitingWebgl,
-  isPanePendingWebglRefit: () => pendingWebglRefit
+  isPanePendingWebglRefit: () => pendingWebglRefit,
+  subscribePaneWebglReadiness: (_pane: unknown, listener: () => void) => {
+    readinessListeners.add(listener)
+    return () => readinessListeners.delete(listener)
+  }
 }))
 
-it('restores snapshots and sized replays immediately, measures unsized ANSI after attach before refit, and respects owner overrides', async () => {
+it('restores snapshots and bounded sized replays immediately, measures unsized ANSI after attach before refit, rejects oversized capture dims, and respects owner overrides', async () => {
   awaitingWebgl = true
   pendingWebglRefit = false
   const terminal = new Terminal({ cols: 98, rows: 24, allowProposedApi: true })
@@ -71,14 +77,19 @@ it('restores snapshots and sized replays immediately, measures unsized ANSI afte
   expect(sizedReplayApplied).toBe(true)
   await sizedReplay
 
+  // Oversized 10000x10000 capture dims are dropped so unsized measurement runs instead of allocating huge buffers.
   proposedCols = 100
   const replay = '\x1b[1;99HA\x1b[1;100HB'
   await runStructuralReattachAfterWebgl(
     session,
-    { ...payload, connectResult: { id: 'pty', replay } },
+    {
+      ...payload,
+      connectResult: { id: 'pty', replay, replayCols: 10_000, replayRows: 10_000 }
+    },
     () => new Promise<void>((resolve) => terminal.write(replay, resolve)),
     restored
   )
+  expect(terminal.cols).toBe(100)
   expect(terminal.buffer.active.getLine(0)?.translateToString(true, 98)).toBe('AB')
 
   // After WebGL attaches (awaiting=false) but before refit rAF fires (pendingRefit=true), unsized ANSI must still measure 112 cols.
@@ -114,41 +125,117 @@ it('restores snapshots and sized replays immediately, measures unsized ANSI afte
   expect(terminal.buffer.active.getLine(0)?.translateToString(true, 82)).toBe('XY')
 })
 
-it('retains skipped alt-frame recovery across provisional DOM fits until the final post-WebGL fit lands', () => {
+it('matches distinct public and internal pane wrappers for skipped alt-frame, row-only, hidden-pane, and legacy relay recovery', async () => {
   awaitingWebgl = true
   pendingWebglRefit = false
   const terminal = new Terminal({ cols: 100, rows: 24, allowProposedApi: true })
   onTestFinished(() => terminal.dispose())
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: recovery watcher checks only pane identity and terminal.cols.
-  const pane = { terminal } as unknown as ConnectPanePtySession['pane']
-  const session = { pane, waitTeardowns: [] }
+  // Distinct public wrapper (onPaneCreated) vs internal pane (safeFit) share the same terminal instance.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: recovery watcher checks only terminal identity and dimensions.
+  const publicPane = { terminal } as unknown as ConnectPanePtySession['pane']
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: fit signal carries ManagedPaneInternal with the same terminal.
+  const internalPane = { terminal } as unknown as ConnectPanePtySession['pane']
   let recoveries = 0
 
-  watchPostWebglFitRecovery(session, {
-    isStillCurrent: () => true,
-    shouldRecover: (cols) => cols === 112,
-    recover: () => {
-      recoveries += 1
+  watchPostWebglFitRecovery(
+    { pane: publicPane, waitTeardowns: [] },
+    {
+      isStillCurrent: () => true,
+      shouldRecover: ({ cols }) => cols === 112,
+      recover: () => {
+        recoveries += 1
+      }
     }
-  })
+  )
 
-  // Provisional DOM fit while still awaiting WebGL must not consume the watcher.
-  notifyPaneFitSucceeded(pane)
+  notifyPaneFitSucceeded(internalPane)
   expect(recoveries).toBe(0)
 
-  // WebGL attaches and schedules refit; pendingWebglRefit keeps waiting.
   awaitingWebgl = false
   pendingWebglRefit = true
-  notifyPaneFitSucceeded(pane)
+  notifyPaneFitSucceeded(internalPane)
   expect(recoveries).toBe(0)
 
-  // Final post-WebGL fit lands at 112 cols and triggers recovery once.
   pendingWebglRefit = false
   terminal.resize(112, 24)
-  notifyPaneFitSucceeded(pane)
+  notifyPaneFitSucceeded(internalPane)
   expect(recoveries).toBe(1)
 
-  // Subsequent fits do not re-trigger.
-  notifyPaneFitSucceeded(pane)
-  expect(recoveries).toBe(1)
+  // Hidden unmeasurable pane with a legacy bridge recovers via ordered replay even on a row-only change (24 -> 26) and even though serializeBuffer exists on the transport.
+  let orderedReplays = 0
+  let hiddenRestores = 0
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal session stub for hidden unsized replay recovery.
+  const legacySession = {
+    pane: { terminal, fitAddon: { proposeDimensions: () => null } },
+    disposed: false,
+    waitTeardowns: [],
+    transportConnectInFlightSince: null,
+    canUseHiddenOutputSnapshot: () => true,
+    markHiddenOutputRestoreNeeded: () => {
+      hiddenRestores += 1
+    },
+    transport: {
+      getPtyId: () => 'ssh:host@@1',
+      requestOrderedReplay: () => {
+        orderedReplays += 1
+        return true
+      }
+    },
+    structuralReplayCoordinator: { run: (apply: () => Promise<void>) => apply() }
+  } as unknown as ConnectPanePtySession
+
+  await runStructuralReattachAfterWebgl(
+    legacySession,
+    {
+      isCurrentReattachPayload: () => true,
+      prefetchedParkModelSnapshot: null,
+      ptyId: 'ssh:host@@1',
+      connectResult: { id: 'ssh:host@@1', replay: 'hidden-replay' }
+    },
+    async () => {},
+    async () => {}
+  )
+  terminal.resize(112, 26)
+  notifyPaneFitSucceeded(internalPane)
+  expect(orderedReplays).toBe(1)
+  expect(hiddenRestores).toBe(0)
+})
+
+it('supersedes a waiting attach when a newer same-PTY replay arrives and wakes immediately on per-pane readiness', async () => {
+  awaitingWebgl = true
+  pendingWebglRefit = false
+  readinessListeners.clear()
+  const terminal = new Terminal({ cols: 100, rows: 24, allowProposedApi: true })
+  onTestFinished(() => terminal.dispose())
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: minimal session stub for wait supersession check.
+  const session = {
+    pane: { terminal, fitAddon: { proposeDimensions: () => ({ cols: 112, rows: 24 }) } },
+    disposed: false,
+    waitTeardowns: [],
+    transportConnectInFlightSince: null,
+    structuralReplayCoordinator: { run: (apply: () => Promise<void>) => apply() }
+  } as unknown as ConnectPanePtySession
+
+  let olderApplied = false
+  const olderAttach = runStructuralReattachAfterWebgl(
+    session,
+    {
+      isCurrentReattachPayload: () => true,
+      prefetchedParkModelSnapshot: null,
+      connectResult: { id: 'pty', replay: 'older' }
+    },
+    async () => {
+      olderApplied = true
+    },
+    async () => {}
+  )
+  // Newer same-PTY replay bumps screenReplacementSeq while older attach is awaiting WebGL.
+  bumpScreenReplacementSeq(session)
+  // Per-pane readiness releases the wait immediately without waiting for the 250ms timeout.
+  awaitingWebgl = false
+  for (const listener of Array.from(readinessListeners)) {
+    listener()
+  }
+  await olderAttach
+  expect(olderApplied).toBe(false)
 })

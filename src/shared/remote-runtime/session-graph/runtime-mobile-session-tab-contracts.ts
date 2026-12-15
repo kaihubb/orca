@@ -133,6 +133,8 @@ export type RuntimeMobileSessionBrowserTab = {
   audioMuted?: true
   /** An agent is using the page; absent otherwise and from older hosts. */
   agentDriving?: true
+  /** Host-scoped identifier for the current agentDriving session; matches streamed pointer points. */
+  agentDrivingActivityId?: string
   color?: string | null
   isPinned?: boolean
   isActive: boolean

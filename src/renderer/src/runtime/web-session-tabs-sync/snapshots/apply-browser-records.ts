@@ -115,6 +115,7 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
     audible,
     audioMuted,
     agentDriving,
+    agentDrivingActivityId,
     remotePageId,
     browserProfileId,
     placement,
@@ -204,7 +205,7 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
         audioMuted
       )
       // Agents drive it on its host, whose row is the only source of the tab's agent mark.
-      mirrorBrowserAgentPageActive(page.id, agentDriving, worktreeId)
+      mirrorBrowserAgentPageActive(page.id, agentDriving, worktreeId, agentDrivingActivityId)
     }
   }
 

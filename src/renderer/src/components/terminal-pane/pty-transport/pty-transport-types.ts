@@ -280,6 +280,8 @@ export type PtyTransport = {
    * refused and left it idle (no retry armed), the way it opened. False when there is none to reopen.
    */
   reopenAfterHostReturned?: () => boolean
+  /** Requests a stream-ordered screen reread when no host emulator model exists (e.g. legacy relay). */
+  requestOrderedReplay?: () => boolean
   /** The pane was shown: wake a terminal its host slept, as a key typed into it does. */
   wakeForUse?: () => void
   /** True while the transport has a retry armed or parked; pane-level remounts must defer to it. */

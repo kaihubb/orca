@@ -59,7 +59,7 @@ export function installLegacyRelayBridgeApplication(args: {
       : {}),
     onPanesChanged: (panes) => send(CHANNELS.panes, panes),
     onData: (ptyId, data) => send(CHANNELS.data, { ptyId, data }),
-    onReplay: (ptyId, replay) => send(CHANNELS.replay, { ptyId, replay }),
+    onReplay: (ptyId, snapshot) => send(CHANNELS.replay, { ptyId, ...snapshot }),
     // Every bridge exit is the relay's proof; no provider listener reports these to the runtime.
     onExit: (ptyId, code) => {
       send(CHANNELS.exit, { ptyId, code })

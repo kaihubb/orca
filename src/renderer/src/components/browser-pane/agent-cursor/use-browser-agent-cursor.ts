@@ -3,6 +3,7 @@ import type { BrowserAgentCursorEvent } from '../../../../../shared/browser/auto
 import { createAgentCursor, type AgentCursorController } from './agent-cursor-motion'
 import { attachBrowserAgentCursorSink } from './browser-agent-activity-state'
 import { readPrefersReducedMotion } from '@/hooks/theme/usePrefersReducedMotion'
+import { forceLayoutReflow } from '@/lib/overlay-interaction/force-layout-reflow'
 
 const AGENT_ACTIVE_ATTRIBUTE = 'data-agent-active'
 const GLOW_FADE_FALLBACK_MS = 450
@@ -19,6 +20,18 @@ function isOnScreen(page: HTMLElement, rect: DOMRect): boolean {
     rect.left < window.innerWidth &&
     rect.top < window.innerHeight &&
     page.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+  )
+}
+
+function getRunningOpacityTransition(glow: HTMLElement): Animation | null {
+  if (typeof glow.getAnimations !== 'function') {
+    return null
+  }
+  return (
+    glow.getAnimations().find((animation) => {
+      const property = 'transitionProperty' in animation ? animation.transitionProperty : null
+      return property === 'opacity' && animation.playState === 'running'
+    }) ?? null
   )
 }
 
@@ -50,6 +63,7 @@ export function useBrowserAgentCursor(
     } | null = null
     let active = false
     let deactivating = false
+    let deactivationGeneration = 0
     let cursorHidden = true
     let glowSettled = true
     let cleanupGlowListener: (() => void) | null = null
@@ -68,6 +82,7 @@ export function useBrowserAgentCursor(
 
     const clearDeactivation = (): void => {
       deactivating = false
+      deactivationGeneration += 1
       glowSettled = true
       clearGlowFadeWait()
       if (fallbackTimer !== null) {
@@ -112,6 +127,8 @@ export function useBrowserAgentCursor(
         return
       }
       deactivating = true
+      deactivationGeneration += 1
+      const currentDeactivation = deactivationGeneration
       const { layer, glow, cursor } = drawn
       const waitForGlow = hasActiveGlowOpacityTransition(glow)
       layer.toggleAttribute(AGENT_ACTIVE_ATTRIBUTE, false)
@@ -119,22 +136,42 @@ export function useBrowserAgentCursor(
       if (waitForGlow) {
         glowSettled = false
         const settleGlow = (): void => {
+          if (!deactivating || active || deactivationGeneration !== currentDeactivation) {
+            return
+          }
           clearGlowFadeWait()
           glowSettled = true
           tryRemove()
         }
-        const onTransitionDone = (event: TransitionEvent): void => {
-          if (event.target === glow && event.propertyName === 'opacity') {
+        // Flush style so Chromium registers the new outgoing opacity transition before we bind to it.
+        forceLayoutReflow(glow)
+        const outgoingTransition = getRunningOpacityTransition(glow)
+        if (outgoingTransition) {
+          void outgoingTransition.finished.then(settleGlow, settleGlow)
+        } else {
+          const onTransitionEnd = (event: TransitionEvent): void => {
+            if (event.target === glow && event.propertyName === 'opacity') {
+              settleGlow()
+            }
+          }
+          const onTransitionCancel = (event: TransitionEvent): void => {
+            if (event.target !== glow || event.propertyName !== 'opacity') {
+              return
+            }
+            // A reversed fade-in firing transitioncancel while the new fade-out is running must not settle early.
+            if (getRunningOpacityTransition(glow)) {
+              return
+            }
             settleGlow()
           }
+          glow.addEventListener('transitionend', onTransitionEnd)
+          glow.addEventListener('transitioncancel', onTransitionCancel)
+          cleanupGlowListener = () => {
+            glow.removeEventListener('transitionend', onTransitionEnd)
+            glow.removeEventListener('transitioncancel', onTransitionCancel)
+          }
         }
-        glow.addEventListener('transitionend', onTransitionDone)
-        glow.addEventListener('transitioncancel', onTransitionDone)
-        cleanupGlowListener = () => {
-          glow.removeEventListener('transitionend', onTransitionDone)
-          glow.removeEventListener('transitioncancel', onTransitionDone)
-        }
-        // Bounded fallback cleans up if a backgrounded tab drops transitionend.
+        // Bounded fallback cleans up if a backgrounded tab drops transitionend/finished.
         glowFallbackTimer = setTimeout(settleGlow, GLOW_FADE_FALLBACK_MS)
       } else {
         glowSettled = true
@@ -143,7 +180,7 @@ export function useBrowserAgentCursor(
       // Bounded fallback cleans up if the tab is backgrounded and rAF stalls before onHidden fires.
       fallbackTimer = setTimeout(() => {
         fallbackTimer = null
-        if (deactivating && !active) {
+        if (deactivating && !active && deactivationGeneration === currentDeactivation) {
           removeDrawn()
         }
       }, CURSOR_LAYER_REMOVE_FALLBACK_MS)

@@ -270,6 +270,8 @@ export function buildMirroredBrowserTabs(
     // Reuse requires workspaceId equality or removed-workspace cleanup misses the retained page list.
     const page = existing && browserPageEqual(existing.page, nextPage) ? existing.page : nextPage
     const existingPageIds = existing?.workspace.pageIds
+    const pageIds =
+      existingPageIds && sameStringArray(existingPageIds, [page.id]) ? existingPageIds : [page.id]
     const workspace: BrowserWorkspace = {
       id: workspaceId,
       worktreeId: snapshot.worktree,
@@ -277,10 +279,7 @@ export function buildMirroredBrowserTabs(
       sessionProfileId: existing?.workspace.sessionProfileId ?? null,
       activePageId: page.id,
       // Why: the tab strip skips a tab only while every field keeps its identity.
-      pageIds:
-        existingPageIds && sameStringArray(existingPageIds, [page.id])
-          ? existingPageIds
-          : [page.id],
+      pageIds,
       url: page.url,
       title: page.title,
       loading: page.loading,
@@ -299,6 +298,7 @@ export function buildMirroredBrowserTabs(
       audible: tab.audible === true,
       audioMuted: tab.audioMuted === true,
       agentDriving: tab.agentDriving === true,
+      ...(tab.agentDrivingActivityId ? { agentDrivingActivityId: tab.agentDrivingActivityId } : {}),
       remotePageId: tab.browserPageId,
       initializationPresentation: presentation,
       ...(tab.browserProfileId ? { browserProfileId: tab.browserProfileId } : {}),
