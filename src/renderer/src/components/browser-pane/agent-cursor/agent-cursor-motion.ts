@@ -40,8 +40,6 @@ const APPEARED_VISIBILITY = 0.9
 const IDLE_DIM_DELAY_MS = 1500
 const IDLE_OPACITY = '0.5'
 
-const lerp = (from: number, to: number, t: number): number => from + (to - from) * t
-
 /** Builds the cursor inside `layer`, which must cover the page exactly. */
 export function createAgentCursor(
   layer: HTMLElement,
@@ -167,7 +165,7 @@ export function createAgentCursor(
     } else if (motion?.mode === 'scoot') {
       const travelled = projectedProgress(point, motion.start, motion.end)
       const swing = Math.sin(Math.min(1, travelled) * Math.PI)
-      squash.target = lerp(1, 1 - SQUASH, swing)
+      squash.target = 1 - SQUASH * swing
       lean.target = motion.leanDeg * swing
       if (travelled >= 0.999 && hasLanded(motion.end)) {
         setPosition(motion.end)
@@ -275,9 +273,13 @@ export function createAgentCursor(
       pendingArrival = sequence
       start()
     },
-    press() {
+    press(target) {
       markActive()
-      pressRings.play(point, options.reducedMotion())
+      if (target) {
+        jumpTo(target)
+        render()
+      }
+      pressRings.play(target ?? point, options.reducedMotion())
     },
     hasActivePressRings: pressRings.hasActive,
     setVisible(visible) {
@@ -285,9 +287,7 @@ export function createAgentCursor(
       notifyHiddenOnSettle = !visible
       if (!visible) {
         markActive()
-        if (pendingArrival !== null) {
-          arrive()
-        }
+        arrive()
       }
       if (options.reducedMotion()) {
         visibility.snap(visibility.target)
@@ -304,6 +304,7 @@ export function createAgentCursor(
       start()
     },
     reset() {
+      pressRings.clear()
       pendingArrival = null
       notifyHiddenOnSettle = false
       clearIdleTimer()
@@ -313,7 +314,7 @@ export function createAgentCursor(
     },
     destroy() {
       destroyed = true
-      pressRings.reset()
+      pressRings.destroy()
       notifyHiddenOnSettle = false
       finishHidden()
       clearIdleTimer()

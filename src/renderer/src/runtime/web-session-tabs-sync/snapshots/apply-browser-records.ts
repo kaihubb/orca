@@ -206,6 +206,9 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
       )
       // Agents drive it on its host, whose row is the only source of the tab's agent mark.
       mirrorBrowserAgentPageActive(page.id, agentDriving, worktreeId, agentDrivingActivityId)
+    } else if (currentHandle && currentHandle.placement?.kind !== 'client') {
+      // Handoff from server-hosted to client-hosted retires the remote mirrored agent mark.
+      mirrorBrowserAgentPageActive(page.id, false, worktreeId)
     }
   }
 

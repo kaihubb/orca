@@ -67,19 +67,6 @@ export function unretireActivityId(browserPageId: string, activityId: string): v
 }
 
 export function pruneExpiredStagedForPage(browserPageId: string, now: number): void {
-  const staged = stagedByPageAndId.get(browserPageId)
-  if (staged) {
-    for (const [id, entry] of staged) {
-      if (now - entry.at > PENDING_CURSOR_MAX_AGE_MS) {
-        staged.delete(id)
-      } else {
-        break
-      }
-    }
-    if (staged.size === 0) {
-      stagedByPageAndId.delete(browserPageId)
-    }
-  }
   const legacy = stagedLegacyByPage.get(browserPageId)
   if (legacy && now - legacy.at > PENDING_CURSOR_MAX_AGE_MS) {
     stagedLegacyByPage.delete(browserPageId)
@@ -95,7 +82,6 @@ export function stageActivityCursor(
   if (isRetiredActivityId(browserPageId, activityId)) {
     return
   }
-  pruneExpiredStagedForPage(browserPageId, at)
   const byId = stagedByPageAndId.get(browserPageId) ?? new Map<string, StagedCursorPoint>()
   setBoundedMapValue(byId, activityId, { event, at }, MAX_STAGED_ACTIVITIES_PER_PAGE)
   setBoundedMapValue(stagedByPageAndId, browserPageId, byId, MAX_TRACKED_PAGES)
@@ -112,11 +98,18 @@ export function takeStagedActivityCursor(
   }
   const entry = byId.get(activityId)
   byId.delete(activityId)
-  pruneExpiredStagedForPage(browserPageId, now)
-  if (!entry || now - entry.at > PENDING_CURSOR_MAX_AGE_MS) {
+  if (byId.size === 0) {
+    stagedByPageAndId.delete(browserPageId)
+  }
+  if (!entry) {
     return null
   }
-  return entry
+  // Keep the bounded tagged position until retirement or eviction; expire only the press ring.
+  const freshPress = entry.event.press && now - entry.at <= PENDING_CURSOR_MAX_AGE_MS
+  return {
+    event: { ...entry.event, press: freshPress },
+    at: entry.at
+  }
 }
 
 export function stageLegacyCursor(

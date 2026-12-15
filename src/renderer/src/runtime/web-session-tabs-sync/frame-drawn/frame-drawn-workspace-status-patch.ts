@@ -6,7 +6,10 @@ import {
   buildRetractedMirroredTabSweepPatch
 } from '../agent-status/agent-status-primitives'
 import { collectCollidingRetractionPaneKeys } from '../agent-status/retraction-pane-ownership'
-import { adoptFrameDrawnClientHostedBrowserHandles } from './frame-drawn-desktop-browser-handles'
+import {
+  adoptFrameDrawnClientHostedBrowserHandles,
+  syncFrameDrawnBrowserAgentActivity
+} from './frame-drawn-desktop-browser-handles'
 import { buildFrameDrawnWorkspaceFollowPatch } from './frame-drawn-workspace-follow'
 import { isWebSessionTabsWorktreeRemovalFrame } from '../tracking/session-tabs-inventory-absence'
 import type { WebSessionTabsBatchContext, WebSessionTabsSyncState } from '../state'
@@ -104,6 +107,8 @@ export function buildFrameDrawnWorkspaceStatusPatch(
     }
     delete nextUnreadTerminalTabs[tabId]
   }
+
+  syncFrameDrawnBrowserAgentActivity(state, snapshot, environmentId, worktreeId)
 
   const patch: Partial<WebSessionTabsSyncState> = {
     ...adoptFrameDrawnClientHostedBrowserHandles(

@@ -8,6 +8,7 @@ type DeferredPoint = {
 
 export type DeferredCursorReplay = {
   defer: (event: BrowserAgentCursorEvent, receivedAt?: number) => void
+  retryNow: () => void
   clear: () => void
 }
 
@@ -34,6 +35,7 @@ export function createDeferredCursorReplay(args: {
   let cleanupImageLoad: (() => void) | null = null
   let cleanupVisibility: (() => void) | null = null
   let hostRetryRaf: number | null = null
+  let revealRetryRaf: number | null = null
 
   const disconnectWatchers = (): void => {
     hostObserver?.disconnect()
@@ -50,6 +52,10 @@ export function createDeferredCursorReplay(args: {
       cancelAnimationFrame(hostRetryRaf)
     }
     hostRetryRaf = null
+    if (revealRetryRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(revealRetryRaf)
+    }
+    revealRetryRaf = null
   }
 
   const clear = (): void => {
@@ -134,6 +140,19 @@ export function createDeferredCursorReplay(args: {
     defer: (event, receivedAt) => {
       pending = { event, receivedAt: receivedAt ?? nowMs() }
       syncWatchers()
+    },
+    retryNow: () => {
+      if (!pending) {
+        return
+      }
+      attemptReplay()
+      // If reveal ran right before ancestor opacity/layout flipped, retry once on the next frame without idling.
+      if (pending && revealRetryRaf === null && typeof requestAnimationFrame === 'function') {
+        revealRetryRaf = requestAnimationFrame(() => {
+          revealRetryRaf = null
+          attemptReplay()
+        })
+      }
     },
     clear
   }

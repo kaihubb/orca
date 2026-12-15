@@ -9,6 +9,8 @@ type LazyAddonLoadHandlers = {
 export type LazyXtermAddonLoader<TConstructor> = {
   setHandlers: (next: LazyAddonLoadHandlers) => void
   getConstructor: () => TConstructor | null
+  isExhausted: () => boolean
+  subscribeSettled: (listener: () => void) => () => void
   prime: () => Promise<void>
   /** Recovery boundary: let a load that hit the attempt cap try again. */
   rearm: () => void
@@ -28,17 +30,39 @@ export function createLazyXtermAddonLoader<TConstructor>(config: {
   let load: Promise<void> | null = null
   let attempts = 0
   let handlers: LazyAddonLoadHandlers | null = null
+  const settledListeners = new Set<() => void>()
+
+  const notifySettled = (): void => {
+    const listeners = Array.from(settledListeners)
+    settledListeners.clear()
+    for (const listener of listeners) {
+      try {
+        listener()
+      } catch (error) {
+        console.error('[terminal] lazy addon settlement listener failed:', error)
+      }
+    }
+  }
 
   return {
     setHandlers: (next) => {
       handlers = next
     },
     getConstructor: () => constructor,
+    isExhausted: () => !constructor && !load && attempts >= attemptLimit,
+    subscribeSettled: (listener) => {
+      settledListeners.add(listener)
+      return () => {
+        settledListeners.delete(listener)
+      }
+    },
     prime: () => {
       if (constructor || load) {
         return load ?? Promise.resolve()
       }
       if (attempts >= attemptLimit) {
+        handlers?.onFailed?.()
+        notifySettled()
         return Promise.resolve()
       }
       attempts += 1
@@ -46,12 +70,14 @@ export function createLazyXtermAddonLoader<TConstructor>(config: {
         (resolved) => {
           constructor = resolved
           handlers?.onLoaded()
+          notifySettled()
         },
         (error) => {
           // then(onOk, onError) fulfills even on failure; clear its memo so later attaches can retry within the cap.
           load = null
           handlers?.onFailed?.()
           console.warn(config.failureMessage, error)
+          notifySettled()
         }
       )
       return load

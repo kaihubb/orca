@@ -1,8 +1,11 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, type RefObject } from 'react'
 import type { BrowserAgentCursorEvent } from '../../../../../shared/browser/automation/browser-agent-activity-contract'
 import { createAgentCursor, type AgentCursorController } from './agent-cursor-motion'
 import { createDeferredCursorReplay } from './agent-cursor-measurable-retry'
-import { attachBrowserAgentCursorSink } from './browser-agent-activity-state'
+import {
+  attachBrowserAgentCursorSink,
+  notifyBrowserAgentPageRevealed
+} from './browser-agent-activity-state'
 import { readPrefersReducedMotion } from '@/hooks/theme/usePrefersReducedMotion'
 import { forceLayoutReflow } from '@/lib/overlay-interaction/force-layout-reflow'
 
@@ -54,8 +57,15 @@ function hasActiveGlowOpacityTransition(glow: HTMLElement): boolean {
 export function useBrowserAgentCursor(
   browserPageId: string,
   pageRef: RefObject<HTMLElement | null>,
-  getHost: () => HTMLElement | null
+  getHost: () => HTMLElement | null,
+  isActive = true
 ): void {
+  useLayoutEffect(() => {
+    if (isActive) {
+      notifyBrowserAgentPageRevealed(browserPageId)
+    }
+  }, [browserPageId, isActive])
+
   useEffect(() => {
     let drawn: {
       layer: HTMLDivElement
@@ -247,7 +257,7 @@ export function useBrowserAgentCursor(
       cursorHidden = false
       cursor.moveTo(point, event.sequence)
       if (event.press) {
-        cursor.press()
+        cursor.press(point)
       }
       return true
     }
@@ -273,6 +283,7 @@ export function useBrowserAgentCursor(
 
     const detach = attachBrowserAgentCursorSink(browserPageId, {
       show: (event, receivedAt) => showCursor(event, receivedAt),
+      onRevealed: () => deferredReplay.retryNow(),
       setActive: (nextActive, options) => {
         active = nextActive
         if (!nextActive) {

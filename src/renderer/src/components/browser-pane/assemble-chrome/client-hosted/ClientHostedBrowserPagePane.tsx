@@ -146,7 +146,7 @@ export function ClientHostedBrowserPagePane(props: Props) {
       .browserPagesByWorkspace[workspaceId]?.find((page) => page.id === browserTab.id)
   )
   const getAgentCursorHost = useCallback(() => webviewRef.current?.parentElement ?? null, [])
-  useBrowserAgentCursor(browserTab.id, webviewRef, getAgentCursorHost)
+  useBrowserAgentCursor(browserTab.id, webviewRef, getAgentCursorHost, isActive)
   const fileDrop = useWorkspaceDocPageFileDrop(browserTab.id, worktreeId, pageBox.contentRef)
 
   const annotate = useClientHostedBrowserAnnotate(

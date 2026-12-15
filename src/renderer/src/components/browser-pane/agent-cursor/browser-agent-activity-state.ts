@@ -22,6 +22,7 @@ import {
 type BrowserAgentCursorSink = {
   show: (event: BrowserAgentCursorEvent, receivedAt?: number) => boolean
   setActive: (active: boolean, options?: { resetCursor?: boolean }) => void
+  onRevealed?: () => void
 }
 
 const activePageIds = new Set<string>()
@@ -138,7 +139,7 @@ export function setBrowserAgentPageActive(
     pruneExpiredStagedForPage(browserPageId, now)
   }
   const sink = sinksByPage.get(browserPageId)
-  sink?.setActive(active, { resetCursor: activityIdChanged })
+  sink?.setActive(active, { resetCursor: isNewActivity })
   if (active && livePending) {
     sink?.show(livePending.event, livePending.at)
   }
@@ -197,7 +198,8 @@ export function showBrowserAgentCursor(event: BrowserAgentCursorEvent): boolean 
       return false
     }
   } else if (!active) {
-    if (!event.awaitsArrival) {
+    // After a known stop on an older host without activityId, suppress ambiguous legacy presses until activation is confirmed.
+    if (!event.awaitsArrival && !(generation > 0 && event.press)) {
       stageLegacyCursor(event.browserPageId, event, generation, now)
     }
     return false
@@ -231,6 +233,11 @@ export function attachBrowserAgentCursorSink(
       sinksByPage.delete(browserPageId)
     }
   }
+}
+
+/** Notifies a mounted cursor sink when its page or pane reveals at unchanged dimensions (e.g. opacity 0 -> 1). */
+export function notifyBrowserAgentPageRevealed(browserPageId: string): void {
+  sinksByPage.get(browserPageId)?.onRevealed?.()
 }
 
 export function useBrowserAgentDrivesAnyPage(
