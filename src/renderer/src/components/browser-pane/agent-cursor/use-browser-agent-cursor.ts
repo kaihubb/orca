@@ -1,6 +1,7 @@
 import { useEffect, type RefObject } from 'react'
 import type { BrowserAgentCursorEvent } from '../../../../../shared/browser/automation/browser-agent-activity-contract'
 import { createAgentCursor, type AgentCursorController } from './agent-cursor-motion'
+import { createDeferredCursorReplay } from './agent-cursor-measurable-retry'
 import { attachBrowserAgentCursorSink } from './browser-agent-activity-state'
 import { readPrefersReducedMotion } from '@/hooks/theme/usePrefersReducedMotion'
 import { forceLayoutReflow } from '@/lib/overlay-interaction/force-layout-reflow'
@@ -221,7 +222,7 @@ export function useBrowserAgentCursor(
       return drawn
     }
 
-    const showCursor = (event: BrowserAgentCursorEvent): boolean => {
+    const drawCursor = (event: BrowserAgentCursorEvent): boolean => {
       if (!active) {
         return false
       }
@@ -229,7 +230,7 @@ export function useBrowserAgentCursor(
       const host = getHost()
       const page = pageElement?.getBoundingClientRect()
       if (!pageElement || !host || !page || !isOnScreen(pageElement, page)) {
-        // A hidden page has no box to map onto; the cursor returns at the agent's next action there.
+        // A hidden or not-yet-mounted frame has no box to map onto; hide live cursor until measurable.
         drawn?.cursor.setVisible(false)
         return false
       }
@@ -251,13 +252,38 @@ export function useBrowserAgentCursor(
       return true
     }
 
+    const deferredReplay = createDeferredCursorReplay({
+      isActive: () => active,
+      getPageElement: () => pageRef.current,
+      getHost,
+      tryShow: drawCursor
+    })
+
+    const showCursor = (event: BrowserAgentCursorEvent, receivedAt?: number): boolean => {
+      if (!active) {
+        return false
+      }
+      if (drawCursor(event)) {
+        deferredReplay.clear()
+        return true
+      }
+      deferredReplay.defer(event, receivedAt)
+      return false
+    }
+
     const detach = attachBrowserAgentCursorSink(browserPageId, {
-      show: (event) => showCursor(event),
-      setActive: (nextActive) => {
+      show: (event, receivedAt) => showCursor(event, receivedAt),
+      setActive: (nextActive, options) => {
         active = nextActive
         if (!nextActive) {
+          deferredReplay.clear()
           deactivate()
           return
+        }
+        if (options?.resetCursor) {
+          deferredReplay.clear()
+          flushAwaitedSequence()
+          drawn?.cursor.reset()
         }
         clearDeactivation()
         // The glow shows while the agent works, even before it moves the pointer.
@@ -269,6 +295,7 @@ export function useBrowserAgentCursor(
     })
 
     return () => {
+      deferredReplay.clear()
       detach()
       removeDrawn()
     }

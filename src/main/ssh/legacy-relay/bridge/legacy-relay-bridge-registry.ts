@@ -6,8 +6,7 @@ import type { EventProps } from '../../../../shared/telemetry/telemetry-event-cl
 import type {
   LegacyRelayBridgeAttachResult,
   LegacyRelayBridgeCloseResult,
-  LegacyRelayBridgedPane,
-  LegacyRelayReplaySnapshot
+  LegacyRelayBridgedPane
 } from '../../../../shared/remote-runtime/relay/legacy-relay-bridge-contract'
 import { parseAppSshPtyId } from '../../../../shared/remote-runtime/ssh/ssh-pty-id'
 import type { SshPendingPtyKill } from '../../../../shared/remote-runtime/ssh/ssh-pending-pty-kill'
@@ -52,7 +51,7 @@ export type LegacyRelayBridgeHost = {
   connection: (targetId: string) => SshConnection | null
   onPanesChanged: (panes: LegacyRelayBridgedPane[]) => void
   onData: (ptyId: string, data: string) => void
-  onReplay: (ptyId: string, snapshot: LegacyRelayReplaySnapshot) => void
+  onReplay: (ptyId: string, replay: string) => void
   onExit: (ptyId: string, code: number) => void
   report: (targetId: string, phase: ReportPhase, terminals: number) => void
   /** Absent: relay-era `orca` commands are refused, as before this host served them. */
@@ -272,11 +271,11 @@ export async function attachLegacyRelayPane(
     void bridge.refresh()
     return { status: 'unverifiable' }
   }
-  const result = await bridge.attach(ptyId, (snapshot) => {
+  const result = await bridge.attach(ptyId, (replay) => {
     hiddenOutput?.screenSent(ptyId)
     // Replay in stream order so screen clear cannot erase newer relay output.
     if (replayInStream) {
-      host?.onReplay(ptyId, snapshot)
+      host?.onReplay(ptyId, replay)
     }
   })
   return replayInStream && result.status === 'attached' ? { ...result, replay: '' } : result
@@ -285,7 +284,7 @@ export async function attachLegacyRelayPane(
 /** Re-reads a live pane's screen through the same attach a reconnect uses. */
 async function rereadLegacyRelayScreen(
   ptyId: string,
-  atSnapshot: (snapshot: LegacyRelayReplaySnapshot) => void
+  atSnapshot: (replay: string) => void
 ): Promise<void> {
   const bridge = bridgeForPty(ptyId)
   const result = await bridge?.attach(ptyId, atSnapshot)
@@ -315,11 +314,13 @@ export function writeLegacyRelayPane(ptyId: string, data: string): void {
   bridgeForPty(ptyId)?.write(ptyId, data)
 }
 
-export const resizeLegacyRelayPane = (ptyId: string, cols: number, rows: number): void =>
+export function resizeLegacyRelayPane(ptyId: string, cols: number, rows: number): void {
   bridgeForPty(ptyId)?.resize(ptyId, cols, rows)
+}
 
-export const setLegacyRelayOutputPaused = (id: string, paused: boolean, replay = false): void =>
+export function setLegacyRelayOutputPaused(id: string, paused: boolean, replay = false): void {
   hiddenOutput?.setPaused(id, paused, replay)
+}
 
 /** Only the bridge stops PTYs it serves or owes a stop. */
 export function isLegacyRelayBridgedPty(ptyId: string): boolean {

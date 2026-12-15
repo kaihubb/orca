@@ -243,12 +243,6 @@ export function createAgentCursor(
     }
   }
 
-  const finishInstantly = (sequence: number): void => {
-    pendingArrival = sequence
-    render()
-    arrive()
-  }
-
   render()
 
   return {
@@ -261,7 +255,9 @@ export function createAgentCursor(
       if (options.reducedMotion()) {
         jumpTo(target)
         visibility.snap(1)
-        finishInstantly(sequence)
+        pendingArrival = sequence
+        render()
+        arrive()
         return
       }
       if (hidden) {
@@ -307,13 +303,19 @@ export function createAgentCursor(
       }
       start()
     },
+    reset() {
+      pendingArrival = null
+      notifyHiddenOnSettle = false
+      clearIdleTimer()
+      finishHidden()
+      visibility.snap(0)
+      render()
+    },
     destroy() {
       destroyed = true
       pressRings.reset()
       notifyHiddenOnSettle = false
-      if (frame !== null) {
-        cancelAnimationFrame(frame)
-      }
+      finishHidden()
       clearIdleTimer()
       cursor.remove()
     }

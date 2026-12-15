@@ -1,4 +1,3 @@
-import { primeTerminalWebglIfEnabled } from '@/app-shell/startup/prime-terminal-webgl-for-mount'
 import { presentationRecordDraft, finishPresentationRecord } from './presentation-record-drafts'
 import { terminalLayoutEqual } from '../../../../../shared/workspace-layout/terminal-topology/terminal-layout-equality'
 import type { prepareWebSessionTabsSnapshotGroups } from './apply-preparation-groups'
@@ -15,10 +14,6 @@ export function applyTerminalRecordUpdates(context: TerminalRecordContext) {
     removedTerminalIds,
     exactProvisionalHandoffs
   } = context
-
-  if (mirroredTerminalTabs.length > 0) {
-    primeTerminalWebglIfEnabled()
-  }
 
   const ptyDraft = presentationRecordDraft(state, 'ptyIdsByTabId', batchContext)
   for (const removedId of removedTerminalResourceIds) {

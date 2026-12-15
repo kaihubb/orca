@@ -1,4 +1,3 @@
-import { isWithinTerminalViewportLimits } from '../../../../../../shared/terminal/viewport/terminal-viewport'
 import {
   applyTerminalLaunchResult,
   captureTerminalLaunchContext
@@ -24,8 +23,7 @@ import { mainStartsPane } from '../spawn/main-starts-pane'
 import {
   fitReattachedPaneToGrid,
   noteReattachAltFrameSkip,
-  readColdRestoreDestinationRows,
-  resizeTerminalForStructuralReplay
+  readColdRestoreDestinationRows
 } from './reattach-grid-fit'
 
 import type { ReattachPayloadContext } from './reattach-payload-context'
@@ -60,8 +58,17 @@ export function createReattachPayloadHandlers(
         ctx.connectResult.snapshotCols,
         ctx.connectResult.snapshotRows
       )
-      if (snapshotDimensions) {
-        resizeTerminalForStructuralReplay(session, snapshotDimensions.cols, snapshotDimensions.rows)
+      if (
+        snapshotDimensions &&
+        (session.pane.terminal.cols !== snapshotDimensions.cols ||
+          session.pane.terminal.rows !== snapshotDimensions.rows)
+      ) {
+        session.suppressStructuralReplayPtyResize = true
+        try {
+          session.pane.terminal.resize(snapshotDimensions.cols, snapshotDimensions.rows)
+        } finally {
+          session.suppressStructuralReplayPtyResize = false
+        }
       }
       session.writeReplayData(
         `${RELEASE_SYNCHRONIZED_OUTPUT}${RESET_GRAPHIC_RENDITION}\x1b[2J\x1b[3J\x1b[H`
@@ -140,9 +147,17 @@ export function createReattachPayloadHandlers(
         })
         const modelCols = modelSnapshot.cols
         const modelRows = modelSnapshot.rows
-        if (hasPositiveTerminalDimensions(modelCols, modelRows)) {
+        if (
+          hasPositiveTerminalDimensions(modelCols, modelRows) &&
+          (session.pane.terminal.cols !== modelCols || session.pane.terminal.rows !== modelRows)
+        ) {
           // Why: replay at the snapshot's own dimensions (see the daemon-snapshot branch, #7279).
-          resizeTerminalForStructuralReplay(session, modelCols, modelRows)
+          session.suppressStructuralReplayPtyResize = true
+          try {
+            session.pane.terminal.resize(modelCols, modelRows)
+          } finally {
+            session.suppressStructuralReplayPtyResize = false
+          }
         }
         session.applySnapshotKittyKeyboardModes(modelData, {
           kittyKeyboardFlags: modelSnapshot.kittyKeyboardFlags,
@@ -193,15 +208,6 @@ export function createReattachPayloadHandlers(
           ackPaintedColdRestore(session, ctx.ptyId)
         }
       } else if (ctx.connectResult?.replay) {
-        const replayCols = ctx.connectResult.replayCols ?? ctx.connectResult.snapshotCols
-        const replayRows = ctx.connectResult.replayRows ?? ctx.connectResult.snapshotRows
-        if (
-          typeof replayCols === 'number' &&
-          typeof replayRows === 'number' &&
-          isWithinTerminalViewportLimits(replayCols, replayRows)
-        ) {
-          resizeTerminalForStructuralReplay(session, replayCols, replayRows)
-        }
         session.rememberReattachPayloadAgentSignal(ctx.connectResult.replay, {
           fullScreenReplay: true
         })
@@ -240,13 +246,18 @@ export function createReattachPayloadHandlers(
         ctx.connectResult.coldRestore.cols,
         ctx.connectResult.coldRestore.rows
       )
-      if (coldRestoreDimensions) {
+      if (
+        coldRestoreDimensions &&
+        (session.pane.terminal.cols !== coldRestoreDimensions.cols ||
+          session.pane.terminal.rows !== coldRestoreDimensions.rows)
+      ) {
         // Why: recovered ANSI cursor positions belong to the checkpoint's grid; keep this layout-only resize from reaching the fresh PTY.
-        resizeTerminalForStructuralReplay(
-          session,
-          coldRestoreDimensions.cols,
-          coldRestoreDimensions.rows
-        )
+        session.suppressStructuralReplayPtyResize = true
+        try {
+          session.pane.terminal.resize(coldRestoreDimensions.cols, coldRestoreDimensions.rows)
+        } finally {
+          session.suppressStructuralReplayPtyResize = false
+        }
       }
       // Guard raw replay queries from auto-replying into the fresh shell (replay-guard.ts).
       session.writeReplayData(

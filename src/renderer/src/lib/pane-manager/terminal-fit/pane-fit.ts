@@ -52,15 +52,16 @@ export function readProposedPaneFitDimensions(
 ): { cols: number; rows: number } | null {
   const ptyId = pane.container?.dataset?.ptyId
   const override = ptyId ? getFitOverrideForPty(ptyId) : null
-  if (override) {
-    return { cols: override.cols, rows: override.rows }
-  }
-  if (!canMeasurePaneForFit(pane)) {
+  const measurable = canMeasurePaneForFit(pane)
+  if (!measurable && !override) {
     return null
   }
   // Larger deferred cells can push the pane below the fit floor; recheck after flushing.
-  if (flushDeferredPaneMetricOptions(pane) && !canMeasurePaneForFit(pane)) {
+  if (measurable && flushDeferredPaneMetricOptions(pane) && !canMeasurePaneForFit(pane)) {
     return null
+  }
+  if (override) {
+    return { cols: override.cols, rows: override.rows }
   }
   return getProposedPaneDimensions(pane)
 }

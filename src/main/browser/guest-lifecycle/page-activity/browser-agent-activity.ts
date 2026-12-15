@@ -117,7 +117,6 @@ export class BrowserAgentActivity {
       agent: true,
       run: async (execute) => {
         owned.generation += 1
-        owned.lastViewport = null
         owned.executing = true
         try {
           return await execute()

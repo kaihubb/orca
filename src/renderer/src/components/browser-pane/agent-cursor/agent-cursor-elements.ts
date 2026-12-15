@@ -10,6 +10,8 @@ export type AgentCursorController = {
   hasActivePressRings: () => boolean
   /** Fades in or out without moving. Hidden cursors snap to their next target. */
   setVisible: (visible: boolean) => void
+  /** Hides the glyph immediately on activity change so the next activity never inherits the old spot. */
+  reset: () => void
   destroy: () => void
 }
 

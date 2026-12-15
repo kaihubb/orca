@@ -4,7 +4,6 @@ import { restoreLocalStructuredChatsAtStartup } from '@/runtime/native-chat/loca
 import { syncZoomCSSVar } from '@/app-shell/chrome/ui-zoom'
 import { recoverStrandedEditorDrafts } from '@/components/editor/model-lifetime/retention/stranded-editor-draft-recovery'
 import { installCodexDetachedPaneRestartExecutor } from '@/components/terminal-pane/account-restart/detached/codex-detached-pane-restart-scheduler'
-import { hasAnyTerminalTabs, primeTerminalWebglIfEnabled } from './prime-terminal-webgl-for-mount'
 import { useAppStore } from '../../store/index'
 import { startHydratedWorkspaceLayoutStreams } from './reconcile-hydrated-workspace-tab-models'
 import { useStartupActions } from './use-app-startup-actions'
@@ -209,10 +208,6 @@ export function useAppStartupHydration(onOnboardingLoaded: (state: OnboardingSta
               ...sessionHydrationOptions
             })
             actions.hydrateTabsSession(sessionRead.session, sessionHydrationOptions)
-            if (hasAnyTerminalTabs(useAppStore.getState().tabsByWorktree)) {
-              // Warm @xterm/addon-webgl during startup restoration so restored panes attach synchronously on mount.
-              primeTerminalWebglIfEnabled()
-            }
             actions.hydrateEditorSession(sessionRead.session, sessionHydrationOptions)
             actions.hydrateBrowserSession(sessionRead.session, sessionHydrationOptions)
             seedHydratedMainOwnedSessionBaselines(sessionRead.hydratedMainOwnedSessionsByHost)

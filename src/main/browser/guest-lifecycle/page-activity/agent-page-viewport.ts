@@ -3,7 +3,6 @@ import { sendGuestCdpCommand } from '../../cdp/debugger/guest-cdp-command'
 import type { RemoteCliBrowserController } from '../../../runtime/desktop-browser-bridge/remote-cli-browser-scope'
 
 export type PageViewportSize = { width: number; height: number }
-export type CachedPageViewport = PageViewportSize & { generation: number }
 
 export type PageActivity = {
   /** Agent commands queued or running; the tab stays marked while any remain. */
@@ -14,8 +13,6 @@ export type PageActivity = {
   activityId: string
   /** Bumped on each command execution; fences async viewport reads against later commands. */
   generation: number
-  /** Viewport from the preceding move in the same command generation, reused for fire-and-forget presses. */
-  lastViewport: CachedPageViewport | null
   idleTimer: ReturnType<typeof setTimeout> | null
   /** The SSH host whose command marked the page last, if it came through the desktop bridge. */
   controller: RemoteCliBrowserController | null
@@ -32,7 +29,6 @@ export const createPageActivity = (
   executing: false,
   activityId,
   generation: 0,
-  lastViewport: null,
   idleTimer: null,
   controller,
   agentSessionId
@@ -65,9 +61,9 @@ export async function readPageViewport(guest: WebContents): Promise<PageViewport
   return null
 }
 
-/** Reuses the move viewport for same-command presses; otherwise reads and validates command generation through the grace window. */
+/** Reads fresh viewport geometry (reflecting resize/zoom during move arrival or focus guard) and validates command generation through the grace window. */
 export async function resolveAgentPointerViewport<
-  TPage extends { executing: boolean; generation: number; lastViewport: CachedPageViewport | null }
+  TPage extends { executing: boolean; generation: number }
 >(args: {
   guest: WebContents
   page: TPage
@@ -76,9 +72,6 @@ export async function resolveAgentPointerViewport<
   currentPage: () => TPage | undefined
 }): Promise<PageViewportSize | null> {
   const { guest, page, commandGeneration, press, currentPage } = args
-  if (press && page.lastViewport?.generation === commandGeneration) {
-    return { width: page.lastViewport.width, height: page.lastViewport.height }
-  }
   const viewport = await readPageViewport(guest)
   const latest = currentPage()
   if (
@@ -88,13 +81,6 @@ export async function resolveAgentPointerViewport<
     (!press && !latest.executing)
   ) {
     return null
-  }
-  if (!press) {
-    latest.lastViewport = {
-      width: viewport.width,
-      height: viewport.height,
-      generation: commandGeneration
-    }
   }
   return viewport
 }

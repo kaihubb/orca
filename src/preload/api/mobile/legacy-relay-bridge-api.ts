@@ -24,9 +24,7 @@ export type LegacyRelayBridgeApi = {
   setOutputPaused: (args: { ptyId: string; paused: boolean; replayNeeded?: boolean }) => void
   onPanes: (callback: (panes: LegacyRelayBridgedPane[]) => void) => () => void
   onData: (callback: (event: { ptyId: string; data: string }) => void) => () => void
-  onReplay: (
-    callback: (event: { ptyId: string; replay: string; cols?: number; rows?: number }) => void
-  ) => () => void
+  onReplay: (callback: (event: { ptyId: string; replay: string }) => void) => () => void
   onExit: (callback: (event: { ptyId: string; code: number }) => void) => () => void
 }
 

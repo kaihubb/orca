@@ -3,11 +3,6 @@ import { z } from 'zod'
 import type { MultiplexerTransport } from '../../protocol/ssh-multiplexer-transport-writer'
 import { SshChannelMultiplexer } from '../../protocol/ssh-channel-multiplexer'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
-import {
-  TERMINAL_VIEWPORT_MAX_COLS,
-  TERMINAL_VIEWPORT_MAX_ROWS
-} from '../../../../shared/terminal/viewport/terminal-viewport'
-import type { LegacyRelayReplaySnapshot } from '../../../../shared/remote-runtime/relay/legacy-relay-bridge-contract'
 
 const PROTOCOL_VERSION = 1
 const OPEN_CLIENT_TIMEOUT_MS = 10_000
@@ -82,11 +77,6 @@ const OwnerGrantSchema = lazyZodSchema(() =>
   })
 )
 
-const safeColsSchema = () =>
-  z.number().int().positive().max(TERMINAL_VIEWPORT_MAX_COLS).optional().catch(undefined)
-const safeRowsSchema = () =>
-  z.number().int().positive().max(TERMINAL_VIEWPORT_MAX_ROWS).optional().catch(undefined)
-
 const PtyRowSchema = lazyZodSchema(() =>
   z.object({
     id: z.string().min(1),
@@ -99,23 +89,12 @@ const PtyRowSchema = lazyZodSchema(() =>
 )
 
 const AttachResultSchema = lazyZodSchema(() =>
-  z
-    .object({
-      replay: z.string().optional().catch(undefined),
-      cols: safeColsSchema(),
-      rows: safeRowsSchema()
-    })
-    .nullable()
+  z.object({ replay: z.string().optional().catch(undefined) }).nullable()
 )
 
-function parseAttachPayload(result: unknown): LegacyRelayReplaySnapshot {
+function replayOf(result: unknown): string {
   const parsed = AttachResultSchema.safeParse(result)
-  const data = parsed.success ? parsed.data : null
-  // Drop geometry unless both dimensions came from this exact capture within safe viewport limits.
-  return {
-    replay: data?.replay ?? '',
-    ...(data?.cols && data?.rows ? { cols: data.cols, rows: data.rows } : {})
-  }
+  return (parsed.success ? parsed.data?.replay : undefined) ?? ''
 }
 
 function parseOwnerGrant(value: unknown): LegacyRelayOwnerClaim {
@@ -208,19 +187,17 @@ export class LegacyRelayClient {
   /** atSnapshot runs in stream order: earlier output is in the returned screen, later output is not. */
   async attach(
     relayPtyId: string,
-    atSnapshot?: (snapshot: LegacyRelayReplaySnapshot) => void
-  ): Promise<LegacyRelayReplaySnapshot> {
+    atSnapshot?: (replay: string) => void
+  ): Promise<{ replay: string }> {
     const result = await this.mux.request(
       'pty.attach',
       { id: relayPtyId, suppressReplayNotification: true, requireReplay: true },
       {
         timeoutMs: REQUEST_TIMEOUT_MS,
-        ...(atSnapshot
-          ? { beforeResolve: (value: unknown) => atSnapshot(parseAttachPayload(value)) }
-          : {})
+        ...(atSnapshot ? { beforeResolve: (value: unknown) => atSnapshot(replayOf(value)) } : {})
       }
     )
-    return parseAttachPayload(result)
+    return { replay: replayOf(result) }
   }
 
   write(relayPtyId: string, data: string): void {

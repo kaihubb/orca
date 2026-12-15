@@ -7,7 +7,6 @@ export type ReattachPayloadContext = {
   connectResult: PtyConnectResult | null
   ptyId: string
   attemptGeneration: number
-  reattachGeneration?: number
   prefetchedParkModelSnapshot: PtyBufferSnapshot | null
   revealFollowsTerminalPark: boolean
   shouldApplyStructuralPayload: boolean

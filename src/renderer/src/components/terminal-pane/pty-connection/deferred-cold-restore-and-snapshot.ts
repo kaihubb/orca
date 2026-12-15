@@ -15,7 +15,6 @@ import type { ConnectPanePtySession } from './connect-pane-pty-session'
 import { bindCaptureTransportOutputCallbacks } from './lifecycle/transport-output-callbacks'
 import { initializeHiddenOutputRestoreState } from './output-restore/hidden-output-restore-state'
 
-import { bumpScreenReplacementSeq } from './deferred-webgl-connect-wait'
 import { bindReplayDataDrain } from './output/replay-data-drain'
 import { bindStartFreshSpawn } from './spawn/fresh-spawn-start'
 
@@ -191,7 +190,6 @@ export function bindDeferredColdRestoreAndSnapshot(session: ConnectPanePtySessio
     meta: PtyReplayDataMeta = {},
     streamGeneration = session.transportStreamGeneration
   ): void => {
-    bumpScreenReplacementSeq(session)
     session.pendingReplayData = {
       data,
       clearBeforeReplay: meta.clearBeforeReplay !== false,

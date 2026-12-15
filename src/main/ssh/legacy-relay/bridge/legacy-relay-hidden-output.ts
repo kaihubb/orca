@@ -1,5 +1,4 @@
 /** Suppress hidden-pane IPC and reread the relay screen on reveal; main has no terminal model. COMPAT(legacy-relay-bridge): revisit 2027-01-15. */
-import type { LegacyRelayReplaySnapshot } from '../../../../shared/remote-runtime/relay/legacy-relay-bridge-contract'
 import {
   EMPTY_OUTPUT_SALVAGE,
   salvageHiddenOutput,
@@ -8,12 +7,9 @@ import {
 
 type LegacyRelayHiddenOutputDeps = {
   onData: (ptyId: string, data: string) => void
-  onReplay: (ptyId: string, snapshot: LegacyRelayReplaySnapshot) => void
+  onReplay: (ptyId: string, replay: string) => void
   /** Call atSnapshot in stream order; no callback means unreadable, requiring full-screen reattach. */
-  reread: (
-    ptyId: string,
-    atSnapshot: (snapshot: LegacyRelayReplaySnapshot) => void
-  ) => Promise<void>
+  reread: (ptyId: string, atSnapshot: (replay: string) => void) => Promise<void>
 }
 
 type HiddenPane = {
@@ -99,9 +95,9 @@ export class LegacyRelayHiddenOutput {
   private async reveal(ptyId: string, pane: HiddenPane): Promise<void> {
     // Keep dropping until the snapshot, then send its screen before later bytes.
     await this.deps
-      .reread(ptyId, (snapshot) => {
+      .reread(ptyId, (replay) => {
         if (this.hidden.get(ptyId) === pane && pane.revealing) {
-          this.show(ptyId, pane, snapshot)
+          this.show(ptyId, pane, replay)
         }
       })
       .catch(() => {})
@@ -116,11 +112,11 @@ export class LegacyRelayHiddenOutput {
     pane.resyncing = true
     let answered = false
     await this.deps
-      .reread(ptyId, (snapshot) => {
+      .reread(ptyId, (replay) => {
         if (this.hidden.get(ptyId) === pane && !pane.revealing) {
           answered = true
           pane.dropped = false
-          this.deps.onReplay(ptyId, snapshot)
+          this.deps.onReplay(ptyId, replay)
           this.flushHeld(ptyId, pane)
         }
       })
@@ -137,10 +133,10 @@ export class LegacyRelayHiddenOutput {
     }
   }
 
-  private show(ptyId: string, pane: HiddenPane, snapshot: LegacyRelayReplaySnapshot | null): void {
+  private show(ptyId: string, pane: HiddenPane, replay: string | null): void {
     this.hidden.delete(ptyId)
-    if (snapshot !== null) {
-      this.deps.onReplay(ptyId, snapshot)
+    if (replay !== null) {
+      this.deps.onReplay(ptyId, replay)
     }
     this.flushHeld(ptyId, pane)
     // Finish split sequences on reveal; reopen oversized OSC so remaining payload cannot print as text.

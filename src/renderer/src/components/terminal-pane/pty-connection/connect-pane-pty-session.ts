@@ -33,7 +33,6 @@ export type ConnectPanePtySession = {
   ) => string | null
   admitRecoveryBytes: (data: string) => string
   predictiveEcho?: PanePredictiveEchoController
-  screenReplacementSeq?: number
   // oxlint-disable-next-line typescript/no-explicit-any -- session bag for mechanical extract
   [key: string]: any
 }

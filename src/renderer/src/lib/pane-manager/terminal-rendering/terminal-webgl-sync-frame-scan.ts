@@ -211,21 +211,15 @@ function scanPendingWriteBuffer(core: object | null, state: SyncScanState): bool
   return false
 }
 
-/** True when a pane (DOM or WebGL) is latched in or has a queued DEC-2026 synchronized-output frame. */
-export function isTerminalHoldingSynchronizedFrame(pane: ManagedPaneInternal): boolean {
+/** True when a live (uncollapsed) WebGL pane is latched in or has a queued DEC-2026 synchronized-output frame. */
+export function isPaneHoldingSynchronizedFrame(pane: ManagedPaneInternal): boolean {
+  if (!pane.webglAddon || isTerminalWebglBackingReleased(pane.terminal)) {
+    return false
+  }
   if (pane.terminal?.modes?.synchronizedOutputMode) {
     return true
   }
   const core = getObjectProp(pane.terminal, '_core')
-  const coreService = getObjectProp(core, 'coreService') ?? getObjectProp(core, '_coreService')
-  const decPrivateModes = getObjectProp(coreService, 'decPrivateModes')
-  if (
-    decPrivateModes &&
-    'synchronizedOutput' in decPrivateModes &&
-    decPrivateModes.synchronizedOutput === true
-  ) {
-    return true
-  }
   const wb = getObjectProp(core, '_writeBuffer')
   const wbOffset =
     wb && '_bufferOffset' in wb && typeof wb._bufferOffset === 'number'
@@ -264,14 +258,6 @@ export function isTerminalHoldingSynchronizedFrame(pane: ManagedPaneInternal): b
     }
   }
   return false
-}
-
-/** True when a live (uncollapsed) WebGL pane is latched in or has a queued DEC-2026 synchronized-output frame. */
-export function isPaneHoldingSynchronizedFrame(pane: ManagedPaneInternal): boolean {
-  if (!pane.webglAddon || isTerminalWebglBackingReleased(pane.terminal)) {
-    return false
-  }
-  return isTerminalHoldingSynchronizedFrame(pane)
 }
 
 /** Memoize per-pane DEC-2026 backlog scans across one suspension transaction. */

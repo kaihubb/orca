@@ -1,14 +1,10 @@
 import { Suspense } from 'react'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
-import { primeTerminalWebglIfEnabled } from '@/app-shell/startup/prime-terminal-webgl-for-mount'
 import { translate } from '@/i18n/i18n'
 import type { Translate } from '@/i18n/use-translate'
 import { usePlainSshPanels } from '@/ssh/plain-ssh-terminal-panels'
 
-const PlainSshTerminalPanelsSurface = lazy(() => {
-  primeTerminalWebglIfEnabled()
-  return import('./PlainSshTerminalPanelsSurface')
-})
+const PlainSshTerminalPanelsSurface = lazy(() => import('./PlainSshTerminalPanelsSurface'))
 
 export function plainSshUnmanagedNotice(t: Translate = translate): string {
   return t(
