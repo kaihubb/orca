@@ -34,8 +34,7 @@ export function createDeferredCursorReplay(args: {
   let observedPage: HTMLElement | null = null
   let cleanupImageLoad: (() => void) | null = null
   let cleanupVisibility: (() => void) | null = null
-  let hostRetryRaf: number | null = null
-  let revealRetryRaf: number | null = null
+  let retryRaf: number | null = null
 
   const disconnectWatchers = (): void => {
     hostObserver?.disconnect()
@@ -48,14 +47,10 @@ export function createDeferredCursorReplay(args: {
     cleanupImageLoad = null
     cleanupVisibility?.()
     cleanupVisibility = null
-    if (hostRetryRaf !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(hostRetryRaf)
+    if (retryRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(retryRaf)
     }
-    hostRetryRaf = null
-    if (revealRetryRaf !== null && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(revealRetryRaf)
-    }
-    revealRetryRaf = null
+    retryRaf = null
   }
 
   const clear = (): void => {
@@ -63,21 +58,18 @@ export function createDeferredCursorReplay(args: {
     disconnectWatchers()
   }
 
-  const syncWatchers = (): void => {
+  const syncWatchers = (initial = false): void => {
     if (!pending) {
       return
     }
     const host = args.getHost()
-    const pageEl = args.getPageElement()
     if (!host) {
-      if (hostRetryRaf === null && typeof requestAnimationFrame === 'function') {
-        hostRetryRaf = requestAnimationFrame(() => {
-          hostRetryRaf = null
-          attemptReplay()
-        })
+      if (initial) {
+        scheduleRetry()
       }
       return
     }
+    const pageEl = args.getPageElement()
     if (!pageEl && typeof MutationObserver === 'function' && observedHost !== host) {
       hostObserver?.disconnect()
       observedHost = host
@@ -136,22 +128,26 @@ export function createDeferredCursorReplay(args: {
     }
   }
 
+  // Cover a ref or style write later in this frame. Further retries wait for an actual change.
+  const scheduleRetry = (): void => {
+    if (pending && retryRaf === null && typeof requestAnimationFrame === 'function') {
+      retryRaf = requestAnimationFrame(() => {
+        retryRaf = null
+        attemptReplay()
+      })
+    }
+  }
+
   return {
     defer: (event, receivedAt) => {
+      const initial = !pending
       pending = { event, receivedAt: receivedAt ?? nowMs() }
-      syncWatchers()
+      syncWatchers(initial)
     },
     retryNow: () => {
-      if (!pending) {
-        return
-      }
-      attemptReplay()
-      // If reveal ran right before ancestor opacity/layout flipped, retry once on the next frame without idling.
-      if (pending && revealRetryRaf === null && typeof requestAnimationFrame === 'function') {
-        revealRetryRaf = requestAnimationFrame(() => {
-          revealRetryRaf = null
-          attemptReplay()
-        })
+      if (pending) {
+        attemptReplay()
+        scheduleRetry()
       }
     },
     clear

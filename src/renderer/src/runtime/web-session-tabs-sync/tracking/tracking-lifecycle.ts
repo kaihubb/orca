@@ -1,3 +1,5 @@
+import { onRuntimeEnvironmentsRetired } from '../../rpc/environment-revisions/runtime-environment-revision'
+import { forgetMirroredBrowserAgentActivity } from '../agent-status/mirrored-browser-agent-activity'
 import {
   forgetVisibleTabPicksForEnvironment,
   forgetVisibleTabPicksForWorktree
@@ -71,6 +73,12 @@ import {
 
 const sessionTabsTrackingGenerations = createBoundedGenerationMap(512)
 
+onRuntimeEnvironmentsRetired((ids) => {
+  for (const id of ids) {
+    forgetMirroredBrowserAgentActivity(id)
+  }
+})
+
 /** Null until the host has sent a frame for the worktree: unknown is not zero. */
 export function getLastKnownHostTerminalTabCount(
   environmentId: string,
@@ -115,6 +123,7 @@ export function resetWebSessionTabsSnapshotFreshnessForTests(): void {
   sessionTabsTrackingGenerations.reset()
   resetWebSessionBrowserPlacementsForTests()
   resetRetiredEpochCensusesForTests()
+  forgetMirroredBrowserAgentActivity()
   resetMirroredTerminalHandlesForTests()
   resetPendingFrameDrawnFollowsForTests()
 }
@@ -141,6 +150,7 @@ export function clearWebSessionTabsTrackingForWorktree(
   clearHostSessionTabIdMappings(environmentId, worktreeId)
   clearWebSessionBrowserPlacementsForWorktree(environmentId, worktreeId)
   clearWebSessionTerminalPlacementsForWorktree(environmentId, worktreeId)
+  forgetMirroredBrowserAgentActivity(environmentId, worktreeId)
   forgetMirroredTerminalHandles(environmentId, worktreeId)
   forgetVisibleTabPicksForWorktree(environmentId, worktreeId)
   clearPendingFrameDrawnFollow(worktreeId)
@@ -217,6 +227,7 @@ export function clearWebSessionTabsTrackingForEnvironment(environmentId: string)
   clearHostMirrorHandleGapVerdictsForEnvironment(trimmedEnvironmentId)
   clearAllWebRuntimeWakeTerminalRespawn()
   clearWebRuntimeInitialTerminalBootstrapsForEnvironment(trimmedEnvironmentId)
+  forgetMirroredBrowserAgentActivity(trimmedEnvironmentId)
   forgetMirroredTerminalHandles(trimmedEnvironmentId)
   clearPendingFrameDrawnFollowsForEnvironment(trimmedEnvironmentId)
 }

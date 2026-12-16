@@ -94,6 +94,9 @@ export function runStructuralReattachAfterWebgl(
   }
   return session.structuralReplayCoordinator.run(
     async () => {
+      if (!payload.isCurrentReattachPayload()) {
+        return
+      }
       if (unsizedReplay) {
         if (!resolveOwnerOverride() && shouldAwaitPaneWebglBeforeMeasure(session)) {
           await awaitPaneWebglSettled(session)

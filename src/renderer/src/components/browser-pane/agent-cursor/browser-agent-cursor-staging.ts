@@ -55,7 +55,7 @@ export function retireActivityId(browserPageId: string, activityId: string): voi
   }
 }
 
-export function unretireActivityId(browserPageId: string, activityId: string): void {
+function unretireActivityId(browserPageId: string, activityId: string): void {
   const retired = retiredActivityIdsByPage.get(browserPageId)
   if (!retired) {
     return
@@ -63,13 +63,6 @@ export function unretireActivityId(browserPageId: string, activityId: string): v
   retired.delete(activityId)
   if (retired.size === 0) {
     retiredActivityIdsByPage.delete(browserPageId)
-  }
-}
-
-export function pruneExpiredStagedForPage(browserPageId: string, now: number): void {
-  const legacy = stagedLegacyByPage.get(browserPageId)
-  if (legacy && now - legacy.at > PENDING_CURSOR_MAX_AGE_MS) {
-    stagedLegacyByPage.delete(browserPageId)
   }
 }
 
@@ -89,9 +82,15 @@ export function stageActivityCursor(
 
 export function takeStagedActivityCursor(
   browserPageId: string,
-  activityId: string,
+  activityId: string | undefined,
+  previousGeneration: number,
   now: number
 ): StagedCursorPoint | null {
+  if (activityId === undefined) {
+    return takeLegacyCursor(browserPageId, previousGeneration, now)
+  }
+  unretireActivityId(browserPageId, activityId)
+  clearLegacyCursor(browserPageId)
   const byId = stagedByPageAndId.get(browserPageId)
   if (!byId) {
     return null
@@ -133,7 +132,7 @@ export function stageLegacyCursor(
   )
 }
 
-export function takeLegacyCursor(
+function takeLegacyCursor(
   browserPageId: string,
   expectedGeneration: number,
   now: number

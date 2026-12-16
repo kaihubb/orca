@@ -1,3 +1,4 @@
+import { resolvePendingBrowserAgentActivity } from '@/runtime/web-session-tabs-sync/agent-status/mirrored-browser-agent-activity'
 import type { StoreObserverHost } from '@/store/store-observer-installers'
 import {
   forgetBrowserAgentPage,
@@ -9,6 +10,13 @@ export function installBrowserAgentPageRetirement(store: StoreObserverHost): voi
   store.subscribe((state, previous) => {
     const nextPages = state.browserPagesByWorkspace
     const prevPages = previous.browserPagesByWorkspace
+    if (
+      nextPages !== prevPages ||
+      state.browserTabsByWorktree !== previous.browserTabsByWorktree ||
+      state.remoteBrowserPageHandlesByPageId !== previous.remoteBrowserPageHandlesByPageId
+    ) {
+      resolvePendingBrowserAgentActivity(state)
+    }
     if (nextPages === prevPages || !hasTrackedBrowserAgentPageState()) {
       return
     }

@@ -283,6 +283,7 @@ export function prepareWebSessionTabsSnapshotBrowser(
     hostGroupIdByTabId,
     currentUnifiedTabs,
     existingTabIndex,
+    reconcilesBrowserTabs,
     readyBrowserTabs,
     nextRemoteBrowserPageIds,
     mirroredBrowserTabs,

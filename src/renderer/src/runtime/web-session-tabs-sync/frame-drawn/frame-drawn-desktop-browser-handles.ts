@@ -1,22 +1,17 @@
 import {
-  forgetBrowserAgentPage,
-  mirrorBrowserAgentPageActive
-} from '@/components/browser-pane/agent-cursor/browser-agent-activity-state'
+  forgetMirroredBrowserAgentActivity,
+  frameBrowserPageId,
+  syncMirroredBrowserAgentActivity,
+  type MirroredBrowserAgentRow
+} from '../agent-status/mirrored-browser-agent-activity'
 import { annotateBrowserPageHandles } from '@/store/slices/browser/hosts/browser-initialization-presentation-ownership'
 import { browserInitializationReceiptStale } from '../tab-projection/browser-initialization-presentation'
 import type { RuntimeMobileSessionTabsResult } from '../../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { markWebSessionBrowserPlacementAdopted } from '../../browser/placement/web-session-browser-placement'
 import { isWebSessionTabsWorktreeRemovalFrame } from '../tracking/session-tabs-inventory-absence'
-import { findBrowserWorkspaceForRemotePage } from '../tab-projection/mirrored-browser-tabs'
 import type { WebSessionTabsBatchContext, WebSessionTabsSyncState } from '../state'
 import { writableWebSessionTabsRecord } from '../snapshots/state-equality-core'
 import { isReadyBrowserTab } from '../tab-projection/terminal-surfaces'
-
-const mirroredServerPageIdsByScope = new Map<string, Set<string>>()
-
-function serverScopeKey(environmentId: string, worktreeId: string): string {
-  return `${environmentId}\0${worktreeId}`
-}
 
 /** Frames own client-hosted tabs; session.tabs gives their pages the placement: a staged handle's landing, or a handle for a page the frame drew without one (L282). */
 export function adoptFrameDrawnClientHostedBrowserHandles(
@@ -34,10 +29,7 @@ export function adoptFrameDrawnClientHostedBrowserHandles(
     if (!isReadyBrowserTab(tab) || tab.placement?.kind !== 'client') {
       continue
     }
-    // A frame names its page by the server's id, so a page it drew has no handle to match by.
-    const pageId =
-      findBrowserWorkspaceForRemotePage(state, worktreeId, environmentId, tab.browserPageId)?.page
-        .id ?? framePageId(state, worktreeId, tab.browserPageId)
+    const pageId = frameBrowserPageId(state, { environmentId, worktreeId }, tab.browserPageId)
     const handle = pageId ? handles[pageId] : undefined
     if (!pageId || (handle && handle.staged !== true)) {
       continue
@@ -68,18 +60,6 @@ export function adoptFrameDrawnClientHostedBrowserHandles(
     : { remoteBrowserPageHandlesByPageId: handles }
 }
 
-function framePageId(
-  state: WebSessionTabsSyncState,
-  worktreeId: string,
-  pageId: string
-): string | null {
-  return (state.browserTabsByWorktree[worktreeId] ?? []).some((workspace) =>
-    (state.browserPagesByWorkspace[workspace.id] ?? []).some((page) => page.id === pageId)
-  )
-    ? pageId
-    : null
-}
-
 /** Mirrors remote server-hosted browser agent activity on accepted server-frame snapshots, including stop, removal, and client handoff. */
 export function syncFrameDrawnBrowserAgentActivity(
   state: WebSessionTabsSyncState,
@@ -90,47 +70,21 @@ export function syncFrameDrawnBrowserAgentActivity(
   if (browserInitializationReceiptStale(snapshot)) {
     return
   }
-  const key = serverScopeKey(environmentId, worktreeId)
-  const previous = mirroredServerPageIdsByScope.get(key)
   if (isWebSessionTabsWorktreeRemovalFrame(snapshot)) {
-    if (previous) {
-      mirroredServerPageIdsByScope.delete(key)
-      for (const pageId of previous) {
-        mirrorBrowserAgentPageActive(pageId, false, worktreeId)
-        forgetBrowserAgentPage(pageId)
-      }
-    }
+    forgetMirroredBrowserAgentActivity(environmentId, worktreeId)
     return
   }
-  const next = new Set<string>()
+  const mirror = { environmentId, worktreeId }
+  const rows: MirroredBrowserAgentRow[] = []
   for (const tab of snapshot.tabs) {
-    if (!isReadyBrowserTab(tab) || tab.placement?.kind === 'client') {
-      continue
-    }
-    const pageId =
-      findBrowserWorkspaceForRemotePage(state, worktreeId, environmentId, tab.browserPageId)?.page
-        .id ?? framePageId(state, worktreeId, tab.browserPageId)
-    if (!pageId) {
-      continue
-    }
-    next.add(pageId)
-    mirrorBrowserAgentPageActive(
-      pageId,
-      tab.agentDriving === true,
-      worktreeId,
-      tab.agentDrivingActivityId
-    )
-  }
-  if (previous) {
-    for (const pageId of previous) {
-      if (!next.has(pageId)) {
-        mirrorBrowserAgentPageActive(pageId, false, worktreeId)
-      }
+    if (isReadyBrowserTab(tab) && tab.placement?.kind !== 'client') {
+      rows.push({
+        pageId: frameBrowserPageId(state, mirror, tab.browserPageId),
+        remotePageId: tab.browserPageId,
+        agentDriving: tab.agentDriving === true,
+        agentDrivingActivityId: tab.agentDrivingActivityId
+      })
     }
   }
-  if (next.size > 0) {
-    mirroredServerPageIdsByScope.set(key, next)
-  } else {
-    mirroredServerPageIdsByScope.delete(key)
-  }
+  syncMirroredBrowserAgentActivity(mirror, rows)
 }

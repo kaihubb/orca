@@ -1,6 +1,7 @@
 import { useClientHostedPageInitialization } from '../../navigate/use-client-hosted-page-initialization'
 import type { BrowserGuestMetadata } from '../../../../../../shared/browser/guest-lifecycle/browser-guest-metadata'
 import { useCallback, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { notifyBrowserAgentPageRevealed } from '../../agent-cursor/browser-agent-activity-state'
 import { useBrowserAgentCursor } from '../../agent-cursor/use-browser-agent-cursor'
 import { useAppStore } from '@/store/index'
 import { createBrowserClientPageLoadFailureHandler } from '../../navigate/browser-client-page-guest-metadata'
@@ -84,9 +85,7 @@ export function ClientHostedBrowserPagePane(props: Props) {
   const updatePageStateFromGuest = useEffectEvent(onUpdatePageState)
   const setUrlFromGuest = useEffectEvent(onSetUrl)
   const recordHistoryFromGuest = useEffectEvent(appStoreActions.addBrowserHistoryEntry)
-  const browserHostClientId = placement?.browserHostClientId ?? null
-  const browserHostGeneration = placement?.browserHostGeneration ?? null
-  const pageHostGeneration = placement?.pageHostGeneration ?? null
+  const { browserHostClientId, browserHostGeneration, pageHostGeneration } = placement ?? {}
   const initialization = useClientHostedPageInitialization(props, attachmentError, loadFailureRef)
   useLayoutEffect(() => {
     onUpdatePageStateRef.current = onUpdatePageState
@@ -168,9 +167,9 @@ export function ClientHostedBrowserPagePane(props: Props) {
     }
     if (
       !viewport ||
-      pageHostGeneration === null ||
-      browserHostClientId === null ||
-      browserHostGeneration === null
+      pageHostGeneration == null ||
+      browserHostClientId == null ||
+      browserHostGeneration == null
     ) {
       return
     }
@@ -209,6 +208,7 @@ export function ClientHostedBrowserPagePane(props: Props) {
       faviconUrl: readCurrentPage()?.faviconUrl ?? null
     })
     webviewRef.current = webview
+    notifyBrowserAgentPageRevealed(browserTab.id)
     setAttachmentError(null)
     const countsHistoryVisit = createGuestHistoryVisitCounter()
     const receiveMetadata = (state: BrowserGuestMetadata | null): void => {
@@ -379,7 +379,7 @@ export function ClientHostedBrowserPagePane(props: Props) {
             feedbackBadgeRef={zoom.feedbackBadgeRef}
             findOpen={findOpen}
             onCloseFind={() => setFindOpen(false)}
-            guestGeneration={pageHostGeneration}
+            guestGeneration={pageHostGeneration ?? null}
           >
             {annotate.overlays}
             {initialization.showFailureOverlay ? (
@@ -396,7 +396,7 @@ export function ClientHostedBrowserPagePane(props: Props) {
               worktreeId={worktreeId}
               browserPageId={browserTab.id}
               reopenUrl={browserTab.url}
-              placementHostClientId={browserHostClientId}
+              placementHostClientId={browserHostClientId ?? null}
               onOpenUrl={navigateToUrl}
             />
           </ClientHostedBrowserPageOverlays>

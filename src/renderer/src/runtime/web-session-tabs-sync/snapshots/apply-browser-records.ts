@@ -12,10 +12,11 @@ import {
 import { writableWebSessionTabsRecord } from './state-equality-core'
 import type { WebSessionTabsBatchContext, WebSessionTabsSyncState } from '../state'
 import { markWebSessionBrowserPlacementAdopted } from '../../browser/placement/web-session-browser-placement'
+import { forgetBrowserAgentPage } from '@/components/browser-pane/agent-cursor/browser-agent-activity-state'
 import {
-  forgetBrowserAgentPage,
-  mirrorBrowserAgentPageActive
-} from '@/components/browser-pane/agent-cursor/browser-agent-activity-state'
+  syncMirroredBrowserAgentActivity,
+  type MirroredBrowserAgentRow
+} from '../agent-status/mirrored-browser-agent-activity'
 
 type BrowserRecordContext = ReturnType<typeof applyTerminalRecordUpdates>
 
@@ -70,7 +71,6 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
           continue
         }
         revokeBrowserPageLoadingOwner(page)
-        mirrorBrowserAgentPageActive(page.id, false, worktreeId)
         forgetBrowserAgentPage(page.id)
         nextBrowserAudiblePageIds = withAudioFlag(
           state,
@@ -107,6 +107,7 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
     }
   }
 
+  const serverPages: MirroredBrowserAgentRow[] = []
   for (const {
     page,
     previousPage,
@@ -204,12 +205,11 @@ export function applyBrowserRecordUpdates(context: BrowserRecordContext) {
         page.workspaceId,
         audioMuted
       )
-      // Agents drive it on its host, whose row is the only source of the tab's agent mark.
-      mirrorBrowserAgentPageActive(page.id, agentDriving, worktreeId, agentDrivingActivityId)
-    } else if (currentHandle && currentHandle.placement?.kind !== 'client') {
-      // Handoff from server-hosted to client-hosted retires the remote mirrored agent mark.
-      mirrorBrowserAgentPageActive(page.id, false, worktreeId)
+      serverPages.push({ pageId: page.id, remotePageId, agentDriving, agentDrivingActivityId })
     }
+  }
+  if (context.reconcilesBrowserTabs) {
+    syncMirroredBrowserAgentActivity({ environmentId, worktreeId }, serverPages)
   }
 
   return {

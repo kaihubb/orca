@@ -55,7 +55,7 @@ export function playPressRing(
 ): () => void {
   const ring = document.createElement('div')
   ring.className = 'browser-agent-cursor-ring'
-  ring.style.transform = `translate3d(${point.x}px, ${point.y}px, 0)`
+  ring.style.translate = `${point.x}px ${point.y}px`
   layer.appendChild(ring)
   let settled = false
   let animation: Animation | null = null
